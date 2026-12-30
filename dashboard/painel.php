@@ -226,20 +226,6 @@ $cardsEstoque = [
     ['name' => 'Aparelhos em estoque', 'value' => dashNumber($aparelhos[0]['total'] ?? null), 'note' => 'Identificados por IMEI ou nº de série', 'icon' => 'fa-mobile-screen-button', 'color' => 'blue', 'link' => '../product/product_devices.php?situacao=ESTOQUE'],
 ];
 
-$atalhos = [
-    ['Produtos', 'fa-box', '../product/product_menu.php'],
-    ['Estoque', 'fa-boxes-stacked', '../product/product_stock.php'],
-    ['Nova entrada', 'fa-arrow-down', '../product/product_entry.php'],
-    ['Nova saída', 'fa-arrow-up', '../product/product_departure.php'],
-    ['Aparelhos / IMEI', 'fa-mobile-screen-button', '../product/product_devices.php'],
-    ['Manutenções', 'fa-screwdriver-wrench', '../smartphone_maintenance/maintenance_menu.php'],
-    ['Fornecedores', 'fa-truck', '../settings/supplier_menu.php'],
-    ['Empresas', 'fa-building', '../settings/enterprise_menu.php'],
-    ['Configurações', 'fa-gear', '../settings/state_menu.php'],
-];
-if (($_SESSION['nivel_acesso'] ?? '') === 'SUPERADMIN') {
-    $atalhos[] = ['Usuários', 'fa-users', '../settings/user_menu.php'];
-}
 ?>
 <!DOCTYPE html>
 <html lang="pt-BR">
@@ -313,18 +299,13 @@ if (($_SESSION['nivel_acesso'] ?? '') === 'SUPERADMIN') {
         .dash-table tr:last-child td { border-bottom:0; }
         .dash-table .numeric { text-align:right; font-family:var(--font-mono); }
         .dash-empty { font-size:13px; text-align:center; padding:24px 8px; color:var(--ink-3); }
-        .dash-shortcuts { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:10px; }
-        .dash-shortcut { display:flex; align-items:center; gap:9px; padding:13px; background:#fff; border:1px solid var(--border); border-radius:10px; font-size:12px; font-weight:550; min-width:0; }
-        .dash-shortcut:hover { border-color:var(--accent-border); color:var(--accent); }
-        .dash-shortcut i:first-child { color:var(--accent); width:16px; text-align:center; flex:none; }
-        .dash-shortcut .fa-chevron-right { margin-left:auto; font-size:10px; color:var(--ink-4); }
         .dash-footnote { margin-top:10px; color:var(--ink-3); font-size:11px; }
         .dash :is(a,button,input,select):focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
         .sidebar a[href="/centro_de_custos/dashboard/painel.php"] { color:#fff; background:rgba(255,255,255,.10); }
         .sidebar .sidebar-logo a[href="/centro_de_custos/dashboard/painel.php"] { background:transparent; }
-        @media(max-width:1300px) { .dash-grid-stock { grid-template-columns:repeat(2,minmax(0,1fr)); } .dash-shortcuts { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+        @media(max-width:1300px) { .dash-grid-stock { grid-template-columns:repeat(2,minmax(0,1fr)); } }
         @media(max-width:1050px) { .dash { padding:25px 22px 40px; } .dash-columns { grid-template-columns:1fr; } .dash-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
-        @media(max-width:768px) { .dash { padding:72px 15px 32px; } .dash-head { align-items:flex-start; } .dash-filter { width:100%; } .dash-filter select { max-width:180px; } .dash-shortcuts { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+        @media(max-width:768px) { .dash { padding:72px 15px 32px; } .dash-head { align-items:flex-start; } .dash-filter { width:100%; } .dash-filter select { max-width:180px; } }
         @media(max-width:440px) { .dash-grid { grid-template-columns:1fr; } .dash-grid-stock { grid-template-columns:repeat(2,minmax(0,1fr)); } .dash-grid-stock .dash-kpi { padding:12px; } .dash-value { font-size:19px; } .dash-panel { padding:13px; } }
     </style>
 </head>
@@ -483,14 +464,7 @@ if (($_SESSION['nivel_acesso'] ?? '') === 'SUPERADMIN') {
         </section>
     </div>
 
-    <section class="dash-section" aria-labelledby="atalhos-titulo">
-        <div class="dash-section-head"><h2 id="atalhos-titulo">Acesso rápido</h2></div>
-        <div class="dash-shortcuts">
-            <?php foreach ($atalhos as [$titulo, $icone, $href]): ?>
-                <a class="dash-shortcut" href="<?= dashH($href) ?>"><i class="fas <?= dashH($icone) ?>" aria-hidden="true"></i><span><?= dashH($titulo) ?></span><i class="fas fa-chevron-right" aria-hidden="true"></i></a>
-            <?php endforeach ?>
-        </div>
-    </section>
+    
 </div>
 </main>
 <script>
