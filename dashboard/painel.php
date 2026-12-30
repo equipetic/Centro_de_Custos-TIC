@@ -53,7 +53,11 @@ function dashDate($data): string {
 $tz = new DateTimeZone('America/Sao_Paulo');
 $hoje = new DateTimeImmutable('now', $tz);
 $mesAtual = $hoje->format('Y-m');
-$mes = is_string($_GET['mes'] ?? null) ? $_GET['mes'] : $mesAtual;
+$mes = is_string($_GET['mes'] ?? null) ? trim($_GET['mes']) : $mesAtual;
+// Aceita MM-AAAA na interface e mantém compatibilidade com URLs no formato AAAA-MM.
+if (preg_match('/^(0[1-9]|1[0-2])-([0-9]{4})$/D', $mes, $partesMes)) {
+    $mes = $partesMes[2] . '-' . $partesMes[1];
+}
 if (!preg_match('/^[0-9]{4}-(0[1-9]|1[0-2])$/D', $mes) || $mes < '1900-01' || $mes > $mesAtual) {
     $mes = $mesAtual;
 }
@@ -350,7 +354,7 @@ if (($_SESSION['nivel_acesso'] ?? '') === 'SUPERADMIN') {
             </div>
             <div>
                 <label for="mes">Competência</label>
-                <input type="month" id="mes" name="mes" value="<?= dashH($mes) ?>" max="<?= dashH($mesAtual) ?>" required>
+                <input type="text" id="mes" name="mes" value="<?= dashH($inicio->format('m-Y')) ?>" placeholder="MM-AAAA" inputmode="numeric" maxlength="7" pattern="(0[1-9]|1[0-2])-[0-9]{4}" title="Informe a competência no formato MM-AAAA (ex.: 12-2026)" autocomplete="off" required>
             </div>
             <button type="submit"><i class="fas fa-filter" aria-hidden="true"></i> Filtrar</button>
             <?php if ($empresa || $mes !== $mesAtual): ?><a class="dash-reset" href="painel.php">Limpar</a><?php endif ?>
@@ -490,6 +494,12 @@ if (($_SESSION['nivel_acesso'] ?? '') === 'SUPERADMIN') {
 </div>
 </main>
 <script>
+const campoCompetencia = document.getElementById('mes');
+campoCompetencia.addEventListener('input', () => {
+    const digitos = campoCompetencia.value.replace(/\D/g, '').slice(0, 6);
+    const formatado = digitos.length > 2 ? digitos.slice(0, 2) + '-' + digitos.slice(2) : digitos;
+    if (campoCompetencia.value !== formatado) campoCompetencia.value = formatado;
+});
 function toggleSidebar() {
     const sidebar = document.getElementById('sidebar');
     const aberto = sidebar.classList.toggle('open');
