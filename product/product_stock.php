@@ -483,7 +483,9 @@ $cards = [
                     <?php foreach ($paginaRows as $r): ?>
                         <tr>
                             <td><?= stockH($r['empresa']) ?></td>
-                            <td class="st-product"><?= stockH($r['nome_exibicao']) ?>
+                            <td class="st-product"><?php if ($r['produto_valido'] !== null && $r['empresa_ativa'] !== null): ?>
+                                    <a class="st-link" href="product_stock_details.php?empresa=<?= (int) $r['id_empresa'] ?>&amp;produto=<?= (int) $r['id_produto'] ?>" title="Consultar os lotes e conciliar estoque"><?= stockH($r['nome_exibicao']) ?></a>
+                                <?php else: ?><?= stockH($r['nome_exibicao']) ?><?php endif ?>
                                 <?php if ((int) $r['registros_estoque'] === 1): ?><br><span class="st-note">Estoque #<?= (int) $r['id_estoque'] ?></span><?php endif ?>
                                 <?php if ((int) $r['aparelhos'] > 0): ?><br><span class="st-note"><?= stockNumber($r['aparelhos']) ?> aparelho(s) identificado(s)</span><?php endif ?>
                             </td>
@@ -497,11 +499,17 @@ $cards = [
                                 <td class="num"><?= stockH(stockMoney($r['valor_lotes'])) ?><?php if ((int) $r['sem_preco'] > 0): ?><br><span class="st-note">Parcial</span><?php endif ?></td>
                                 <td>
                                     <span class="st-status <?= stockH($labels[$r['situacao']][1]) ?>"><?= stockH($labels[$r['situacao']][0]) ?></span>
-                                    <?php if ($r['divergente']): ?><span class="st-problem" title="<?= stockH(implode(' | ', $r['problemas'])) ?>"><?= stockH(implode(' · ', $r['problemas'])) ?></span><?php endif ?>
+                                    <?php if ($r['divergente']): ?><span class="st-problem" title="<?= stockH(implode(' | ', $r['problemas'])) ?>"><?= stockH(implode(' · ', $r['problemas'])) ?></span>
+                                        <?php if (!$is_superadmin && $r['produto_valido'] !== null && $r['empresa_ativa'] !== null): ?><a class="st-link" href="product_stock_details.php?empresa=<?= (int) $r['id_empresa'] ?>&amp;produto=<?= (int) $r['id_produto'] ?>">Conferir lotes <i class="fas fa-arrow-right" aria-hidden="true"></i></a><?php endif ?>
+                                    <?php endif ?>
                                 </td>
                                 <?php if ($is_superadmin): ?>
                                     <td><?php if ((int) $r['registros_estoque'] === 1 && $r['produto_valido'] !== null && $r['empresa_ativa'] !== null): ?>
-                                        <a class="st-action" href="product_stock_edit.php?id=<?= (int) $r['id_estoque'] ?>"><i class="fas fa-pen" aria-hidden="true"></i> Editar</a>
+                                        <?php if ($r['divergente']): ?>
+                                            <a class="st-action" href="product_stock_details.php?empresa=<?= (int) $r['id_empresa'] ?>&amp;produto=<?= (int) $r['id_produto'] ?>"><i class="fas fa-check-double" aria-hidden="true"></i> Conciliar</a>
+                                        <?php else: ?>
+                                            <a class="st-action" href="product_stock_edit.php?id=<?= (int) $r['id_estoque'] ?>"><i class="fas fa-pen" aria-hidden="true"></i> Editar</a>
+                                        <?php endif ?>
                                     <?php else: ?><span class="st-note">Conferir registro</span><?php endif ?></td>
                                 <?php endif ?>
                             <?php endif ?>

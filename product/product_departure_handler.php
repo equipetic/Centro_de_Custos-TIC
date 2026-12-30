@@ -1,25 +1,30 @@
 <?php
 require_once(__DIR__ . '/../protect/protect.php');
 include(__DIR__ . '/../config/config.php');
-require_once(__DIR__ . '/produto_funcoes.php');
+require_once(__DIR__ . '/stock_lot_rules.php');
 garantirEstruturaProdutos($mysqli);
+mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
 
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
+    if (!is_string($_POST['csrf_token'] ?? null) || empty($_SESSION['csrf_token']) || !hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
+        $_SESSION['error'] = 'Sessão expirada. Abra novamente o formulário de saída.';
+        header('Location: product_departure.php'); exit;
+    }
     // Dados do formulário
-    $id_empresa_origem   = $_POST['id_empresa_origem'];
+    $id_empresa_origem   = $_POST['id_empresa_origem'] ?? '';
     // O campo destino pode vir preenchido mesmo com "Não" marcado; só vale se houver transferência
     $transferencia       = ($_POST['transferencia_estoque'] ?? '') === '1';
     $id_empresa_destino  = $transferencia ? ($_POST['id_empresa_destino'] ?? null) : null;
-    $id_produto          = $_POST['id_produto'];
-    $id_setor            = $_POST['id_setor'];
-    $responsavel         = $_POST['responsavel'];
-    $quantidade          = $_POST['quantidade'];
-    $tipo_custo          = $_POST['tipo_custo'];
-    $data_saida          = $_POST['data_saida'];
-    $numero_ticket       = $_POST['numero_ticket'];
-    $id_cidade           = $_POST['id_cidade'];
-    $id_estado           = $_POST['id_estado'];
-    $observacao          = $_POST['observacao'];
+    $id_produto          = $_POST['id_produto'] ?? '';
+    $id_setor            = $_POST['id_setor'] ?? '';
+    $responsavel         = $_POST['responsavel'] ?? '';
+    $quantidade          = $_POST['quantidade'] ?? '';
+    $tipo_custo          = $_POST['tipo_custo'] ?? '';
+    $data_saida          = $_POST['data_saida'] ?? '';
+    $numero_ticket       = $_POST['numero_ticket'] ?? '';
+    $id_cidade           = $_POST['id_cidade'] ?? '';
+    $id_estado           = $_POST['id_estado'] ?? '';
+    $observacao          = $_POST['observacao'] ?? '';
     $lotesSelecionados   = $_POST['lotes'] ?? [];
     $aparelhosPorLote    = is_array($_POST['aparelhos'] ?? null) ? $_POST['aparelhos'] : [];
     $id_empresa_saida    = $id_empresa_destino ?: $id_empresa_origem;
@@ -41,15 +46,25 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         exit();
     }
 
-    if (empty($lotesSelecionados) || !is_array($lotesSelecionados)) {
-        $_SESSION['error'] = 'Nenhum lote foi selecionado!';
-        header("Location: product_departure.php");
-        exit();
-    }
-
-    $mysqli->begin_transaction();
-
+    $emTransacao = false;
     try {
+        $id_empresa_origem = ticQuantidade($id_empresa_origem, 1);
+        $id_produto = ticQuantidade($id_produto, 1);
+        $id_setor = ticQuantidade($id_setor, 1);
+        $id_cidade = ticQuantidade($id_cidade, 1);
+        $id_estado = ticQuantidade($id_estado, 1);
+        $quantidade = ticQuantidade($quantidade, 1);
+        $id_empresa_destino = $transferencia ? ticQuantidade($id_empresa_destino, 1) : null;
+        if ($id_empresa_destino === $id_empresa_origem) throw new DomainException('Empresas de origem e destino devem ser diferentes.');
+        $id_empresa_saida = $id_empresa_destino ?: $id_empresa_origem;
+        if (!in_array($_POST['transferencia_estoque'] ?? null, ['0','1'], true)) throw new DomainException('Selecione se haverá transferência.');
+        if (!in_array($tipo_custo, ['MANUTENCAO', 'INVESTIMENTO'], true)) throw new DomainException('Tipo de custo inválido.');
+        foreach ([$responsavel, $numero_ticket, $data_saida, $observacao] as $campo)
+            if (!is_string($campo)) throw new DomainException('Dados do formulário inválidos.');
+        $modo = $_POST['modo_lote'] ?? 'manual';
+        if (!in_array($modo, ['peps', 'manual'], true)) throw new DomainException('Modo de seleção inválido.');
+        $mysqli->begin_transaction();
+        $emTransacao = true;
         // Valida empresa de origem
         $stmt = $mysqli->prepare("SELECT id FROM empresas WHERE id = ?");
         $stmt->bind_param('i', $id_empresa_origem);
@@ -68,15 +83,44 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             $stmt->close();
         }
 
-        // Valida formato da data uma única vez, antes do loop
-        if (!DateTime::createFromFormat('Y-m-d', $data_saida)) {
-            throw new Exception('Formato de data inválido! Use Y-m-d.');
+        // Valida a data e trava os pares antes de consultar o saldo para a saída.
+        $dt = DateTimeImmutable::createFromFormat('!Y-m-d', $data_saida);
+        if (!$dt || $dt->format('Y-m-d') !== $data_saida) throw new DomainException('Data de saída inválida.');
+        $stmt = $mysqli->prepare("SELECT controla_serie FROM produtos WHERE id = ?");
+        $stmt->bind_param('i', $id_produto);
+        $stmt->execute();
+        $produtoAtual = $stmt->get_result()->fetch_assoc();
+        $stmt->close();
+        if (!$produtoAtual) throw new DomainException('Produto inválido.');
+        $pares = [$id_empresa_origem];
+        if ($id_empresa_destino) $pares[] = $id_empresa_destino;
+        sort($pares, SORT_NUMERIC);
+        $lotesPorEmpresa = $saldosPorEmpresa = [];
+        foreach ($pares as $idEmpresa) $lotesPorEmpresa[$idEmpresa] = ticLotes($mysqli, $idEmpresa, $id_produto, true);
+        foreach ($pares as $idEmpresa) $saldosPorEmpresa[$idEmpresa] = ticSaldos($mysqli, $idEmpresa, $id_produto, true);
+        foreach ($pares as $idEmpresa) ticConferirPar($lotesPorEmpresa[$idEmpresa], $saldosPorEmpresa[$idEmpresa], $idEmpresa !== $id_empresa_origem);
+        $origemLotes = $lotesPorEmpresa[$id_empresa_origem];
+        if (!is_string($_POST['lote_snapshot'] ?? null) ||
+            !hash_equals(ticSnapshot($origemLotes, $saldosPorEmpresa[$id_empresa_origem], (bool) $produtoAtual['controla_serie']), $_POST['lote_snapshot']))
+            throw new DomainException('Os saldos, preços ou IMEIs mudaram desde a consulta. Confira os lotes novamente.');
+        if ($quantidade > (int) $saldosPorEmpresa[$id_empresa_origem][0]['quantidade']) throw new DomainException('Estoque insuficiente.');
+        if ($id_empresa_destino && (int) ($saldosPorEmpresa[$id_empresa_destino][0]['quantidade'] ?? 0) > 2147483647 - $quantidade)
+            throw new DomainException('Limite de saldo na empresa de destino excedido.');
+        if ($modo === 'peps') {
+            if (ticExigeManual($origemLotes, (bool) $produtoAtual['controla_serie']) || $aparelhosPorLote)
+                throw new DomainException('Este produto exige seleção manual dos lotes e dos aparelhos.');
+            $plano = ticAlocarPeps($origemLotes, $quantidade);
+            // Confere a prévia apresentada ao operador. Se houve movimentação, peça nova conferência.
+            $previa = ticSelecaoManual($origemLotes, $lotesSelecionados, [], $quantidade);
+            if ($plano !== $previa) throw new DomainException('Os lotes disponíveis mudaram. Confira novamente a saída.');
+            $lotesSelecionados = $plano;
+        } else {
+            $lotesSelecionados = ticSelecaoManual($origemLotes, $lotesSelecionados, $aparelhosPorLote, $quantidade);
         }
-
         $totalRetirar = 0;
 
         foreach ($lotesSelecionados as $id_lote => $qtd_retirada) {
-            $qtd_retirada = (float) str_replace(',', '.', $qtd_retirada);
+            $qtd_retirada = (int) $qtd_retirada;
             $aparelhos = array_values(array_unique(array_map('intval', (array) ($aparelhosPorLote[$id_lote] ?? []))));
             if ($qtd_retirada <= 0) {
                 if ($aparelhos) throw new Exception("Há IMEIs marcados no lote ID $id_lote, mas a quantidade está zerada.");
@@ -203,8 +247,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             if ($nova_quantidade_origem < 0) {
                 throw new Exception("Estoque insuficiente para a empresa selecionada!");
             }
-            $stmt_update = $mysqli->prepare("UPDATE estoque SET quantidade = ? WHERE id_empresa = ? AND id_produto = ?");
-            $stmt_update->bind_param('dii', $nova_quantidade_origem, $id_empresa_origem, $id_produto);
+            $id_estoque_origem = (int) $saldosPorEmpresa[$id_empresa_origem][0]['id_estoque'];
+            $stmt_update = $mysqli->prepare("UPDATE estoque SET quantidade = ? WHERE id_estoque = ?");
+            $stmt_update->bind_param('ii', $nova_quantidade_origem, $id_estoque_origem);
             $stmt_update->execute();
             $stmt_update->close();
         } else {
@@ -222,7 +267,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             $stmt_dest->close();
 
             if ($estoque_dest) {
-                $stmt_dest = $mysqli->prepare("UPDATE estoque SET quantidade = quantidade + ? WHERE id_estoque = ?");
+                $stmt_dest = $mysqli->prepare("UPDATE estoque SET quantidade = COALESCE(quantidade, 0) + ? WHERE id_estoque = ?");
                 $stmt_dest->bind_param('di', $totalRetirar, $estoque_dest['id_estoque']);
             } else {
                 $stmt_dest = $mysqli->prepare("INSERT INTO estoque (id_empresa, id_produto, quantidade) VALUES (?, ?, ?)");
@@ -240,10 +285,16 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         }
 
         $mysqli->commit();
+        $emTransacao = false;
         $_SESSION['success'] = 'Saída de produto registrada com sucesso!';
-    } catch (Exception $e) {
-        $mysqli->rollback();
-        $_SESSION['error'] = 'Erro ao registrar a saída de produto: ' . $e->getMessage();
+    } catch (Throwable $e) {
+        if ($emTransacao) $mysqli->rollback();
+        if ($e instanceof mysqli_sql_exception) {
+            error_log('Saída TIC: ' . $e->getMessage());
+            $_SESSION['error'] = 'Erro no banco de dados. Nenhuma movimentação foi salva.';
+        } else {
+            $_SESSION['error'] = 'Erro ao registrar a saída de produto: ' . $e->getMessage();
+        }
     }
 
     header("Location: product_departure.php");

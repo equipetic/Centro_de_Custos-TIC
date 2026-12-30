@@ -16,6 +16,7 @@ $query_produtos = $mysqli->query("SELECT id, nome, marca, modelo FROM produtos p
 $query_setores  = $mysqli->query("SELECT id, nome FROM setores");
 $query_cidades  = $mysqli->query("SELECT id, nome FROM cidades");
 $query_estados  = $mysqli->query("SELECT id, nome FROM estados");
+if (empty($_SESSION['csrf_token'])) $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
 $tipos_custo    = ['MANUTENCAO' => 'Manutenção', 'INVESTIMENTO' => 'Investimento'];
 ?>
 <!DOCTYPE html>
@@ -121,6 +122,7 @@ $tipos_custo    = ['MANUTENCAO' => 'Manutenção', 'INVESTIMENTO' => 'Investimen
                 </div>
                 <div class="card-body">
                     <form method="POST" action="product_departure_handler.php" id="formSaida">
+                        <input type="hidden" name="csrf_token" value="<?= h($_SESSION['csrf_token']) ?>">
 
                         <div class="form-group">
                             <label class="form-label">Haverá transferência de estoque? <span class="form-required">*</span></label>
@@ -168,10 +170,26 @@ $tipos_custo    = ['MANUTENCAO' => 'Manutenção', 'INVESTIMENTO' => 'Investimen
                         </div>
 
                         <div class="form-group">
-                            <label class="form-label">Selecionar Lotes Manualmente</label>
+                            <label class="form-label" for="modo_lote">Seleção de lotes</label>
+                            <select class="form-control" name="modo_lote" id="modo_lote">
+                                <option value="peps">Automática (PEPS — mais antigos primeiro)</option>
+                                <option value="manual">Manual (escolher lotes / IMEIs)</option>
+                            </select>
+                            <span class="form-hint" id="modo_lote_hint">Informe a quantidade desejada; o sistema selecionará os lotes mais antigos.</span>
+                        </div>
+
+                        <div class="form-group">
+                            <label class="form-label" for="quantidade">Quantidade Total <span class="form-required">*</span></label>
+                            <input type="number" class="form-control" name="quantidade" id="quantidade" min="1" step="1" required disabled>
+                            <span class="form-hint" id="quantidade_hint">Selecione a empresa e o produto.</span>
+                        </div>
+
+                        <div class="form-group">
+                            <label class="form-label">Prévia dos lotes disponíveis</label>
                             <div id="lotes_container">
                                 <p style="color:var(--ink-4);font-size:13px;">Selecione o produto e a empresa de origem para listar os lotes disponíveis.</p>
                             </div>
+                            <p class="form-hint" id="previsao_lotes" aria-live="polite"></p>
                         </div>
 
                         <div class="form-group">
@@ -187,12 +205,6 @@ $tipos_custo    = ['MANUTENCAO' => 'Manutenção', 'INVESTIMENTO' => 'Investimen
                         <div class="form-group">
                             <label class="form-label">Responsável <span class="form-required">*</span></label>
                             <input type="text" class="form-control" name="responsavel" required>
-                        </div>
-
-                        <div class="form-group">
-                            <label class="form-label">Quantidade Total <span class="form-required">*</span></label>
-                            <input type="number" class="form-control" name="quantidade" id="quantidade" min="1" required readonly style="background:var(--paper-2);cursor:not-allowed;">
-                            <span class="form-hint">Preenchido automaticamente pelos lotes selecionados.</span>
                         </div>
 
                         <div class="form-group">
@@ -267,6 +279,8 @@ $tipos_custo    = ['MANUTENCAO' => 'Manutenção', 'INVESTIMENTO' => 'Investimen
                 <tr><td>Setor</td><td id="modal_setor"></td></tr>
                 <tr><td>Responsável</td><td id="modal_responsavel"></td></tr>
                 <tr><td>Quantidade</td><td id="modal_quantidade"></td></tr>
+                 <tr><td>Lotes selecionados</td><td id="modal_lotes"></td></tr>
+                 <tr><td>Valor estimado</td><td id="modal_valor_lotes"></td></tr>
                 <tr><td>Tipo de Custo</td><td id="modal_tipo_custo"></td></tr>
                 <tr><td>Data de Saída</td><td id="modal_data_saida"></td></tr>
                 <tr><td>Nº do Ticket</td><td id="modal_ticket"></td></tr>
@@ -320,7 +334,23 @@ $tipos_custo    = ['MANUTENCAO' => 'Manutenção', 'INVESTIMENTO' => 'Investimen
             }
         });
 
-        if (vazio) {
+        const total = Number(document.getElementById('quantidade').value);
+        const loteInputs = [...document.querySelectorAll('#lotes_container input[name^="lotes"]')];
+        const alocado = loteInputs.reduce((sum, inp) => sum + Number(inp.value || 0), 0);
+        if (!loteInputs.length || !Number.isInteger(total) || total <= 0 || alocado !== total ||
+            loteInputs.some(inp => !Number.isInteger(Number(inp.value)) || Number(inp.value) < 0 || Number(inp.value) > Number(inp.max) || (Number(inp.value) > 0 && inp.dataset.preco === ''))) {
+            alert('Confira a quantidade, o saldo e o preço dos lotes selecionados.');
+            return false;
+        }
+        if (loteInputs.some(inp => {
+            const id = inp.name.match(/\d+/)[0];
+            const marcados = document.querySelectorAll('.aparelhos-lista input[data-lote="' + id + '"]:checked').length;
+            return marcados > Number(inp.value) || Number(inp.value) > marcados + Number(inp.dataset.semSerie);
+        })) {
+            alert('Selecione os IMEIs correspondentes aos aparelhos que vão sair.');
+            return false;
+        }
+        if (vazio || !document.querySelector('input[name="transferencia_estoque"]:checked')) {
             alert('Por favor, preencha todos os campos obrigatórios.');
             return false;
         }
@@ -368,6 +398,9 @@ $tipos_custo    = ['MANUTENCAO' => 'Manutenção', 'INVESTIMENTO' => 'Investimen
             document.getElementById('modal_setor').textContent      = getText('select[name="id_setor"]');
             document.getElementById('modal_responsavel').textContent = getVal('input[name="responsavel"]');
             document.getElementById('modal_quantidade').textContent  = getVal('input[name="quantidade"]');
+            document.getElementById('modal_lotes').textContent = [...document.querySelectorAll('#lotes_container input[name^="lotes"]')]
+                .filter(inp => Number(inp.value) > 0).map(inp => '#' + inp.name.match(/\d+/)[0] + ': ' + inp.value + ' un.').join('; ');
+            document.getElementById('modal_valor_lotes').textContent = document.getElementById('previsao_lotes').textContent;
             document.getElementById('modal_tipo_custo').textContent  = getText('select[name="tipo_custo"]');
             document.getElementById('modal_data_saida').textContent  = getVal('input[name="data_saida"]');
             document.getElementById('modal_ticket').textContent      = getVal('input[name="numero_ticket"]');
@@ -380,6 +413,9 @@ $tipos_custo    = ['MANUTENCAO' => 'Manutenção', 'INVESTIMENTO' => 'Investimen
 
         // Confirma e submete
         document.getElementById('confirmSubmit').addEventListener('click', function () {
+            if (!validarFormulario()) return;
+            fecharModal();
+            document.getElementById('confirmSubmit').disabled = true;
             document.getElementById('formSaida').submit();
         });
 
@@ -388,54 +424,95 @@ $tipos_custo    = ['MANUTENCAO' => 'Manutenção', 'INVESTIMENTO' => 'Investimen
             if (e.target === this) fecharModal();
         });
 
-        // Lotes
+        // Prévia PEPS no navegador; o servidor repete a alocação sob bloqueio.
+        const containerLotes = document.getElementById('lotes_container');
+        const modo = document.getElementById('modo_lote');
+        const quantidade = document.getElementById('quantidade');
+        const resumo = document.getElementById('previsao_lotes');
+        let carga = 0;
+        const inputsLotes = () => [...containerLotes.querySelectorAll('input[name^="lotes"]')];
+
+        function atualizarResumo() {
+            const inputs = inputsLotes();
+            const total = inputs.reduce((sum, inp) => sum + Number(inp.value || 0), 0);
+            if (modo.value === 'manual') quantidade.value = total > 0 ? total : '';
+            const valoresValidos = inputs.every(inp => Number(inp.value) <= 0 || inp.dataset.preco !== '');
+            const custo = inputs.reduce((sum, inp) => sum + Number(inp.value || 0) * Number(inp.dataset.preco || 0), 0);
+            const falta = modo.value === 'peps' && Number(quantidade.value || 0) > total;
+            resumo.textContent = falta ? 'Saldo insuficiente nos lotes.' : !valoresValidos ? 'Há lote selecionado sem preço válido.' :
+                total > 0 ? total + ' un. • ' + custo.toLocaleString('pt-BR', {style: 'currency', currency:'BRL'}) : '';
+        }
+        function alocarPeps() {
+            let restante = Number(quantidade.value);
+            if (!Number.isInteger(restante) || restante < 0) restante = 0;
+            inputsLotes().forEach(inp => {
+                const retirar = Math.min(restante, Math.max(0, Number(inp.max)));
+                inp.value = retirar;
+                restante -= retirar;
+            });
+            atualizarResumo();
+        }
+        function aplicarModo(reset = true) {
+            const tabela = containerLotes.querySelector('[data-lotes]');
+            const exigeManual = tabela?.dataset.manual === '1';
+            modo.options[0].disabled = !!exigeManual;
+            if (exigeManual) modo.value = 'manual';
+            const auto = modo.value === 'peps';
+            document.getElementById('modo_lote_hint').textContent = exigeManual
+                ? 'Produto controlado por IMEI ou série: escolha os aparelhos e os lotes manualmente.'
+                : auto ? 'PEPS: o sistema prioriza os lotes com entrada mais antiga.' : 'Escolha as quantidades em cada lote.';
+            quantidade.disabled = !tabela;
+            quantidade.readOnly = !auto;
+            quantidade.style.background = auto ? '' : 'var(--paper-2)';
+            document.getElementById('quantidade_hint').textContent = auto ? 'Digite a quantidade desejada.' : 'Total calculado pelos lotes e aparelhos selecionados.';
+            if (reset) {
+                quantidade.value = '';
+                inputsLotes().forEach(inp => inp.value = '0');
+                containerLotes.querySelectorAll('input[type="checkbox"]').forEach(inp => inp.checked = false);
+            }
+            inputsLotes().forEach(inp => inp.readOnly = auto || inp.dataset.serieTravada === '1');
+            atualizarResumo();
+        }
         function carregarLotes() {
+            const pedido = ++carga;
             const produtoId = document.querySelector('select[name="id_produto"]').value;
             const empresaId = document.querySelector('select[name="id_empresa_origem"]').value;
-
-            if (!produtoId || !empresaId) {
-                document.getElementById('lotes_container').innerHTML =
-                    '<p style="color:var(--ink-4);font-size:13px;">Selecione o produto e a empresa de origem.</p>';
-                return;
-            }
-
+            quantidade.value = '';
+            quantidade.disabled = true;
+            resumo.textContent = '';
+            containerLotes.innerHTML = '<p class="form-hint">Selecione o produto e a empresa de origem.</p>';
+            if (!produtoId || !empresaId) return;
+            containerLotes.innerHTML = '<p class="form-hint">Carregando lotes...</p>';
             fetch('search_for_lots.php', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                body: `id_produto=${encodeURIComponent(produtoId)}&id_empresa_origem=${encodeURIComponent(empresaId)}`
+                headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+                body: 'id_produto=' + encodeURIComponent(produtoId) + '&id_empresa_origem=' + encodeURIComponent(empresaId)
             })
-            .then(r => r.text())
+            .then(r => { if (!r.ok) throw new Error('Lotes'); return r.text(); })
             .then(html => {
-                document.getElementById('lotes_container').innerHTML = html;
-                document.getElementById('quantidade').value = '';
+                if (pedido !== carga) return;
+                containerLotes.innerHTML = html;
+                modo.value = 'peps';
+                aplicarModo();
             })
             .catch(() => {
-                document.getElementById('lotes_container').innerHTML =
-                    '<p style="color:var(--danger);font-size:13px;">Erro ao buscar lotes.</p>';
+                if (pedido !== carga) return;
+                containerLotes.innerHTML = '<p class="form-hint">Erro ao buscar lotes. Selecione novamente.</p>';
             });
         }
-
+        modo.addEventListener('change', () => aplicarModo());
+        quantidade.addEventListener('input', () => { if (modo.value === 'peps') alocarPeps(); });
         document.querySelector('select[name="id_produto"]').addEventListener('change', carregarLotes);
         document.querySelector('select[name="id_empresa_origem"]').addEventListener('change', carregarLotes);
-
-        // Recalcula quantidade pelos lotes
-        document.getElementById('lotes_container').addEventListener('input', function (e) {
-            // Marcar um IMEI ajusta a quantidade do lote
+        containerLotes.addEventListener('input', function(e) {
+            if (modo.value !== 'manual') return;
             if (e.target.matches('.aparelhos-lista input')) {
                 const lote = e.target.dataset.lote;
-                const qtd  = document.querySelector(`input[name="lotes[${lote}]"]`);
-                const n    = document.querySelectorAll(`.aparelhos-lista input[data-lote="${lote}"]:checked`).length;
-                qtd.value  = qtd.readOnly ? n : Math.min(Math.max(parseInt(qtd.value) || 0, n), n + Number(qtd.dataset.semSerie));
-                qtd.dispatchEvent(new Event('input', { bubbles: true }));
-                return;
+                const qtd = containerLotes.querySelector('input[name="lotes[' + lote + ']"]');
+                const n = containerLotes.querySelectorAll('.aparelhos-lista input[data-lote="' + lote + '"]:checked').length;
+                qtd.value = qtd.readOnly ? n : Math.min(Math.max(Number(qtd.value) || 0, n), n + Number(qtd.dataset.semSerie));
             }
-            if (e.target.matches('input[name^="lotes"]')) {
-                let total = 0;
-                document.querySelectorAll('input[name^="lotes"]').forEach(inp => {
-                    total += parseInt(inp.value) || 0;
-                });
-                document.getElementById('quantidade').value = total;
-            }
+            atualizarResumo();
         });
     });
     </script>
