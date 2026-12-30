@@ -43,4 +43,14 @@ rejectTest(fn() => ticPlanoConciliacao($aparelhos, $estoque, true, [18 => 1], 1)
 rejectTest(fn() => ticPlanoConciliacao($aparelhos, $estoque, true, [18 => 3], 3), 'Conciliação não pode aumentar série sem cadastro.');
 $modificado = $lotes; $modificado[11]['valor_unitario'] = '50.00';
 checkTest(ticSnapshot($lotes, $estoque, false) !== ticSnapshot($modificado, $estoque, false), 'Mudança de preço invalida a prévia.');
+
+// Casos de proteção antes e depois de entradas e saídas, inclusive registros legados.
+ticConferirPar([4 => loteTest(0, '5.00')], [], true);
+checkTest(true, 'Primeira entrada permitida quando só existem lotes históricos zerados.');
+rejectTest(fn() => ticConferirPar([4 => loteTest(1, '5.00')], [], true), 'Entrada bloqueada quando há lote com saldo mas falta o estoque.');
+rejectTest(fn() => ticConferirPar([4 => loteTest(-1, '5.00'), 5 => loteTest(3, '5.00')], [['id_estoque' => 1, 'quantidade' => 2]]), 'Lote negativo bloqueia movimentação mesmo se o total bater.');
+rejectTest(fn() => ticConferirPar([4 => loteTest(0, '5.00', [1 => 'SERIE0001'])], [['id_estoque' => 1, 'quantidade' => 0]], true), 'Lote com aparelho sem saldo bloqueia movimentação.');
+ticConferirPar([4 => loteTest(3, '5.00'), 5 => loteTest(2, '6.00')], [['id_estoque' => 1, 'quantidade' => 5]]);
+checkTest(true, 'Entrada consistente mantém saldo igual à soma de seus lotes.');
+rejectTest(fn() => ticConferirPar([4 => loteTest(3, '5.00'), 5 => loteTest(2, '6.00')], [['id_estoque' => 1, 'quantidade' => 4]]), 'Conferência final detecta escrita parcial do saldo.');
 echo 'Todos os testes concluídos.' . PHP_EOL;

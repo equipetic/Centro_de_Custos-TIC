@@ -8,7 +8,7 @@
 include(__DIR__ . '/../protect/require_superadmin.php');
 include(__DIR__ . '/../config/config.php');
 require_once(__DIR__ . '/stock_history_table.php');
-require_once(__DIR__ . '/produto_funcoes.php');
+require_once(__DIR__ . '/stock_lot_rules.php');
 garantirEstruturaProdutos($mysqli);
 
 mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
@@ -86,8 +86,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         $msg_conflito = 'O estoque foi movimentado enquanto você editava. Confira os valores atuais e tente novamente.';
 
-        // Trava primeiro os lotes e depois o estoque (mesma ordem usada nas saídas)
-        $lotes = carregarLotes($mysqli, (int) $estoque['id_empresa'], (int) $estoque['id_produto'], true);
+        $empresaId = (int) $estoque['id_empresa'];
+        $produtoId = (int) $estoque['id_produto'];
+        $stmt = $mysqli->prepare("SELECT controla_serie FROM produtos WHERE id = ? FOR UPDATE");
+        $stmt->bind_param('i', $produtoId);
+        $stmt->execute();
+        $produtoAtual = $stmt->get_result()->fetch_assoc();
+        $stmt->close();
+        if (!$produtoAtual || (bool) $produtoAtual['controla_serie'] !== (bool) $estoque['controla_serie']) throw new DomainException($msg_conflito);
+        // Mesma ordem de travamento das movimentações: produto, lotes, aparelhos e estoque.
+        $lotesAntes = ticLotes($mysqli, $empresaId, $produtoId, true);
+        $saldosAntes = ticSaldos($mysqli, $empresaId, $produtoId, true);
+        if (count($saldosAntes) !== 1 || (int) $saldosAntes[0]['id_estoque'] !== $id_estoque)
+            throw new DomainException('Estoque ausente ou duplicado. Revise o cadastro antes de editar.');
+        $parConsistente = true;
+        try { ticConferirPar($lotesAntes, $saldosAntes); }
+        catch (DomainException $e) { $parConsistente = false; }
+        $mudou_qtd = $alterouSeries = false;
+        $lotes = carregarLotes($mysqli, $empresaId, $produtoId, true);
 
         $stmt = $mysqli->prepare("SELECT quantidade FROM estoque WHERE id_estoque = ? FOR UPDATE");
         $stmt->bind_param('i', $id_estoque);
@@ -147,12 +163,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $novas    = lerSeries((string) ($form['series'] ?? ''));
                     $incluir  = array_values(array_diff($novas, $atuais));
                     $remover  = array_diff($atuais, $novas);
+                    $alterouSeries = $alterouSeries || (bool) ($incluir || $remover);
                     foreach (array_keys($remover) as $id_aparelho) {
-                        foreach (['DELETE FROM saida_aparelhos WHERE id_aparelho = ?', 'DELETE FROM produto_aparelhos WHERE id = ?'] as $sql_del) {
-                            $del = $mysqli->prepare($sql_del);
-                            $del->bind_param('i', $id_aparelho);
-                            $del->execute();
-                        }
+                        $historico = $mysqli->prepare("SELECT id_saida FROM saida_aparelhos WHERE id_aparelho = ? FOR UPDATE");
+                        $historico->bind_param('i', $id_aparelho);
+                        $historico->execute();
+                        $possuiHistorico = $historico->get_result()->num_rows > 0;
+                        $historico->close();
+                        if ($possuiHistorico) throw new DomainException('Não é possível remover um aparelho com histórico de saídas por edição direta.');
+                        $del = $mysqli->prepare("DELETE FROM produto_aparelhos WHERE id = ?");
+                        $del->bind_param('i', $id_aparelho);
+                        $del->execute();
+                        $del->close();
                     }
                     $pendentes[$id_lote] = $incluir;
                     $detalhe = implode(' | ', array_filter([
@@ -179,11 +201,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             if ($total > QTD_MAXIMA) throw new Exception('Quantidade total acima do limite permitido.');
         } else {
-            // Estoque antigo sem lote de entrada: só existe a quantidade total
+            // Sem lote não é possível mudar o saldo por edição direta.
             $total = lerQuantidade($_POST['quantidade'] ?? '');
+            if ($total !== (int) $atual['quantidade'])
+                throw new DomainException('Não é possível alterar estoque sem lote vinculado. Revise o histórico e o cadastro.');
         }
 
-        // Linha do total (lote NULL): cobre também a correção de divergência com os lotes
+        if (!$parConsistente && $mudou_qtd)
+            throw new DomainException('Estoque divergente. Utilize a central de conciliação para alterar quantidades após conferência física.');
+        // Linha do total (lote NULL): registra a alteração do saldo.
         if ($total !== (int) $atual['quantidade']) {
             $registrar(null, (int) $atual['quantidade'], $total, null, null);
         }
@@ -192,6 +218,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $stmt->bind_param('ii', $total, $id_estoque);
         $stmt->execute();
 
+        if ($parConsistente || $mudou_qtd || $alterouSeries)
+            ticConferirPar(ticLotes($mysqli, $empresaId, $produtoId, true), ticSaldos($mysqli, $empresaId, $produtoId, true));
         $mysqli->commit();
 
         $_SESSION['success'] = 'Estoque de "' . $estoque['produto_nome'] . '" atualizado com sucesso!';

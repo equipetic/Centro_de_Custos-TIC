@@ -73,11 +73,14 @@ $marca = mb_substr(stockGet('marca'), 0, 100);
 $busca = mb_substr(stockGet('busca'), 0, 100);
 $status = stockGet('status');
 if (!in_array($status, ['normal', 'baixo', 'zerado', 'divergente', 'inativo'], true)) $status = '';
-$view = stockGet('view') === 'reposicao' ? 'reposicao' : 'estoque';
+$view = in_array(stockGet('view'), ['reposicao', 'conciliacao'], true) ? stockGet('view') : 'estoque';
+$central = $view === 'conciliacao';
+if ($central && !$podeConciliar) { http_response_code(403); die('Acesso restrito a administradores e superadministradores.'); }
+if ($central) $status = 'divergente';
 $ordem = stockGet('ordem');
-$ordens = ['empresa', 'nome_exibicao', 'categoria', 'quantidade', 'minimo', 'qtd_lotes', 'valor_lotes', 'situacao', 'repor'];
+$ordens = ['empresa', 'nome_exibicao', 'categoria', 'quantidade', 'minimo', 'qtd_lotes', 'valor_lotes', 'situacao', 'repor', 'diferenca'];
 if (!in_array($ordem, $ordens, true) || ($ordem === 'repor' && $view !== 'reposicao') ||
-    ($view === 'reposicao' && in_array($ordem, ['qtd_lotes', 'valor_lotes', 'situacao'], true))) {
+    ($view === 'reposicao' && in_array($ordem, ['qtd_lotes', 'valor_lotes', 'situacao'], true)) || ($ordem === 'diferenca' && !$central)) {
     $ordem = $view === 'reposicao' ? 'repor' : 'empresa';
     $direcao = $view === 'reposicao' ? 'desc' : 'asc';
 } else {
@@ -86,7 +89,7 @@ if (!in_array($ordem, $ordens, true) || ($ordem === 'repor' && $view !== 'reposi
 $porPagina = (int) stockGet('limite');
 if (!in_array($porPagina, [10, 20, 50, 100], true)) $porPagina = 20;
 $filtros = ['empresa' => $empresa, 'categoria' => $categoria, 'marca' => $marca, 'busca' => $busca, 'status' => $status,
-            'view' => $view === 'reposicao' ? $view : '', 'ordem' => $ordem, 'direcao' => $direcao, 'limite' => $porPagina];
+            'view' => $view !== 'estoque' ? $view : '', 'ordem' => $ordem, 'direcao' => $direcao, 'limite' => $porPagina];
 
 $where = [];
 $types = '';
@@ -176,6 +179,7 @@ foreach ($rows ?? [] as $r) {
     $r['situacao'] = $situacao;
     $r['problemas'] = $problemas;
     $r['divergente'] = $divergente;
+    $r['diferenca'] = $qtdLotes - $qtd;
     $r['repor'] = $ativo && !$divergente ? max(0, $minimo - $qtd) : 0;
     // Filtro de divergências é independente da situação normal/baixo/zerado.
     if ($status !== '' && ($status === 'divergente' ? !$divergente : $situacao !== $status)) continue;
@@ -200,7 +204,7 @@ $maxDistribuicao = $distribuicao ? max(0, max($distribuicao)) : 0;
 $labels = ['normal' => ['Normal', 'green'], 'baixo' => ['Baixo', 'amber'], 'zerado' => ['Zerado', 'red'], 'negativo' => ['Negativo', 'red'], 'inativo' => ['Inativo', 'gray']];
 $dadosTabela = $view === 'reposicao' ? $reposicao : $filtrados;
 usort($dadosTabela, static function ($a, $b) use ($ordem, $direcao) {
-    $numeric = in_array($ordem, ['quantidade', 'minimo', 'qtd_lotes', 'valor_lotes', 'repor'], true);
+    $numeric = in_array($ordem, ['quantidade', 'minimo', 'qtd_lotes', 'valor_lotes', 'repor', 'diferenca'], true);
     $cmp = $numeric ? ((float) $a[$ordem] <=> (float) $b[$ordem]) : strnatcasecmp((string) $a[$ordem], (string) $b[$ordem]);
     if ($cmp !== 0) return $direcao === 'desc' ? -$cmp : $cmp;
     return strnatcasecmp($a['empresa'] . '|' . $a['nome_exibicao'], $b['empresa'] . '|' . $b['nome_exibicao'])
@@ -214,11 +218,18 @@ if (stockGet('export') === 'csv') {
         die('Não foi possível carregar os dados do estoque. Tente novamente.');
     }
     header('Content-Type: text/csv; charset=UTF-8');
-    header('Content-Disposition: attachment; filename="' . ($view === 'reposicao' ? 'reposicao_estoque.csv' : 'inventario_estoque.csv') . '"');
+    header('Content-Disposition: attachment; filename="' . ($central ? 'divergencias_estoque.csv' : ($view === 'reposicao' ? 'reposicao_estoque.csv' : 'inventario_estoque.csv')) . '"');
     header('X-Content-Type-Options: nosniff');
     $out = fopen('php://output', 'w');
     fwrite($out, "\xEF\xBB\xBF");
-    if ($view === 'reposicao') {
+    if ($central) {
+        fputcsv($out, ['Empresa', 'Produto', 'Categoria', 'Saldo estoque', 'Saldo lotes', 'Diferença (lotes - estoque)', 'Valor estimado dos lotes (sem frete)', 'Divergências'], ';', '"', '');
+        foreach ($dadosTabela as $r) fputcsv($out, [
+            stockCsvText($r['empresa']), stockCsvText($r['nome_exibicao']), stockCsvText($r['categoria']),
+            $r['quantidade'], $r['qtd_lotes'], $r['diferenca'], number_format((float) $r['valor_lotes'], 2, ',', ''),
+            stockCsvText(implode(' | ', $r['problemas']))
+        ], ';', '"', '');
+    } elseif ($view === 'reposicao') {
         fputcsv($out, ['Empresa', 'Produto', 'Categoria', 'Marca', 'Quantidade', 'Estoque mínimo', 'Reposição mínima'], ';', '"', '');
         foreach ($dadosTabela as $r) fputcsv($out, [
             stockCsvText($r['empresa']), stockCsvText($r['nome_exibicao']), stockCsvText($r['categoria']), stockCsvText($r['marca']),
@@ -248,13 +259,22 @@ $cards = [
     ['Aparelhos identificados', stockNumber($rows === null ? null : $totais['aparelhos']), 'Em estoque por IMEI ou série', 'fa-mobile-screen-button', 'green'],
     ['Divergências de estoque', stockNumber($rows === null ? null : $totais['divergencias']), 'Registros que precisam de conferência', 'fa-circle-exclamation', 'red'],
 ];
+if ($central) {
+    $unidadesDiferentes = array_sum(array_map(static fn($r) => abs($r['diferenca']), $filtrados));
+    $semDiferenca = count(array_filter($filtrados, static fn($r) => $r['diferenca'] === 0));
+    $cards = [
+        ['Divergências pendentes', stockNumber($rows === null ? null : count($filtrados)), 'Combinações produto/empresa', 'fa-circle-exclamation', 'red'],
+        ['Diferença total em unidades', stockNumber($rows === null ? null : $unidadesDiferentes), 'Soma das diferenças absolutas', 'fa-boxes-stacked', 'amber'],
+        ['Outras inconsistências', stockNumber($rows === null ? null : $semDiferenca), 'Pendências mesmo com saldos iguais', 'fa-clipboard-check', 'blue'],
+    ];
+}
 ?>
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Gestão de Estoque — Centro de Custos TIC</title>
+    <title><?= $central ? 'Conciliação de estoque' : 'Gestão de estoque' ?> — Centro de Custos TIC</title>
     <link rel="stylesheet" href="/centro_de_custos/assets/sistema.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
     <style>
@@ -327,6 +347,7 @@ $cards = [
         .st-page-size { display:flex; align-items:center; gap:6px; font-size:11px; color:var(--ink-3); }
         .st-page-size select { border:1px solid var(--border-strong); border-radius:6px; padding:5px; font:inherit; color:var(--ink); background:#fff; }
         .st :is(a,input,select,button):focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+        @media(min-width:1251px) { .st-filter.central { grid-template-columns:repeat(4,minmax(110px,1fr)) auto; } }
         @media(max-width:1250px) { .st-filter { grid-template-columns:repeat(3,minmax(0,1fr)); } }
         @media(max-width:1000px) { .st { padding:25px 22px 40px; } .st-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .st-insights { grid-template-columns:1fr; } }
         @media(max-width:768px) { .st { padding:72px 15px 32px; } .st-filter { grid-template-columns:repeat(2,minmax(0,1fr)); } }
@@ -343,7 +364,8 @@ $cards = [
 <main class="main">
 <div class="st">
     <header class="st-header">
-        <div><h1>Gestão de estoque</h1><p class="st-sub">Posição atual dos produtos, lotes e necessidades de reposição.</p></div>
+        <div><h1><?= $central ? 'Conciliação de estoque' : 'Gestão de estoque' ?></h1><p class="st-sub"><?= $central ? 'Confira divergências por produto e empresa. Nenhum saldo é alterado sem conferência física.' : 'Posição atual dos produtos, lotes e necessidades de reposição.' ?></p></div>
+        <?php if ($central): ?><a class="st-action" href="<?= stockH(stockUrl($filtros, ['view' => '', 'status' => '', 'ordem' => '', 'direcao' => ''])) ?>"><i class="fas fa-arrow-left" aria-hidden="true"></i> Gestão de estoque</a><?php elseif ($podeConciliar): ?><a class="st-action" href="<?= stockH(stockUrl($filtros, ['view' => 'conciliacao', 'status' => '', 'ordem' => '', 'direcao' => ''])) ?>"><i class="fas fa-scale-balanced" aria-hidden="true"></i> Central de conciliação</a><?php endif ?>
         <?php if ($is_superadmin): ?>
             <a class="st-action" href="product_stock_history.php"><i class="fas fa-history" aria-hidden="true"></i> Histórico de alterações</a>
         <?php endif ?>
@@ -359,8 +381,8 @@ $cards = [
         <div class="st-notice" role="status"><i class="fas fa-circle-info" aria-hidden="true"></i><span>Alguns dados não puderam ser carregados. Indicadores indisponíveis aparecem como —. Consulte os logs do servidor.</span></div>
     <?php endif ?>
 
-    <form class="st-panel st-filter" method="get" action="product_stock.php">
-        <?php if ($view === 'reposicao'): ?><input type="hidden" name="view" value="reposicao"><?php endif ?>
+    <form class="st-panel st-filter<?= $central ? ' central' : '' ?>" method="get" action="product_stock.php">
+        <?php if ($view !== 'estoque'): ?><input type="hidden" name="view" value="<?= stockH($view) ?>"><?php endif ?>
         <input type="hidden" name="limite" value="<?= $porPagina ?>">
         <input type="hidden" name="ordem" value="<?= stockH($ordem) ?>">
         <input type="hidden" name="direcao" value="<?= stockH($direcao) ?>">
@@ -396,17 +418,17 @@ $cards = [
             <label for="busca">Pesquisar produto</label>
             <input type="search" name="busca" id="busca" value="<?= stockH($busca) ?>" placeholder="Nome, marca ou modelo" maxlength="100">
         </div>
-        <div class="st-field">
+        <?php if (!$central): ?><div class="st-field">
             <label for="status">Situação</label>
             <select id="status" name="status">
                 <?php foreach (['' => 'Todas', 'normal' => 'Normal', 'baixo' => 'Estoque baixo', 'zerado' => 'Zerado', 'divergente' => 'Com divergências', 'inativo' => 'Inativo'] as $s => $label): ?>
                     <option value="<?= stockH($s) ?>" <?= $status === $s ? 'selected' : '' ?>><?= stockH($label) ?></option>
                 <?php endforeach ?>
             </select>
-        </div>
+        </div><?php endif ?>
         <div class="st-actions">
             <button type="submit" class="st-action primary"><i class="fas fa-filter" aria-hidden="true"></i> Filtrar</button>
-            <?php if ($empresa || $categoria || $marca || $busca || $status): ?><a class="st-link" href="<?= stockH(stockUrl([], ['view' => $filtros['view']])) ?>">Limpar</a><?php endif ?>
+            <?php if ($empresa || $categoria || $marca || $busca || (!$central && $status)): ?><a class="st-link" href="<?= stockH(stockUrl([], ['view' => $filtros['view']])) ?>">Limpar</a><?php endif ?>
         </div>
     </form>
 
@@ -419,6 +441,7 @@ $cards = [
         <?php endforeach ?>
     </section>
 
+    <?php if (!$central): ?>
     <?php if ($rows !== null && ($totais['divergencias'] > 0 || $totais['sem_preco'] > 0)): ?>
         <div class="st-notice"><i class="fas fa-triangle-exclamation" aria-hidden="true"></i><span>Conferência necessária: <?= stockNumber($totais['divergencias']) ?> combinações com divergências e <?= stockNumber($totais['sem_preco']) ?> unidades em lotes sem preço válido. O valor dos lotes pode estar incompleto e não representa o valor contábil do estoque.</span></div>
     <?php endif ?>
@@ -450,18 +473,21 @@ $cards = [
         </section>
     </div>
 
+    <?php else: ?>
+        <div class="st-notice"><i class="fas fa-circle-info" aria-hidden="true"></i><span>A diferença é o saldo dos lotes menos o saldo do estoque. Confira cada registro individualmente; cadastros ausentes, duplicados ou identificações inconsistentes podem exigir revisão adicional.</span></div>
+    <?php endif ?>
     <section class="st-panel" id="tabela-estoque" aria-labelledby="tabela-titulo">
         <div class="st-panel-head">
-            <div><h2 id="tabela-titulo"><?= $view === 'reposicao' ? 'Lista de reposição' : 'Estoque por produto e empresa' ?></h2>
+            <div><h2 id="tabela-titulo"><?= $central ? 'Divergências para conferência' : ($view === 'reposicao' ? 'Lista de reposição' : 'Estoque por produto e empresa') ?></h2>
                 <p class="st-note"><?= $rows === null ? 'Dados indisponíveis' : stockNumber(count($dadosTabela)) . ' combinações encontradas' ?></p></div>
             <?php if ($rows !== null): ?>
                 <a class="st-action" href="<?= stockH(stockUrl($filtros, ['export' => 'csv'])) ?>"><i class="fas fa-file-csv" aria-hidden="true"></i> Exportar CSV</a>
             <?php endif ?>
         </div>
-        <nav class="st-tabs" aria-label="Visualização do estoque">
+        <?php if (!$central): ?><nav class="st-tabs" aria-label="Visualização do estoque">
             <a class="st-tab <?= $view === 'estoque' ? 'active' : '' ?>" <?= $view === 'estoque' ? 'aria-current="page"' : '' ?> href="<?= stockH(stockUrl($filtros, ['view' => ''])) ?>#tabela-estoque">Estoque</a>
             <a class="st-tab <?= $view === 'reposicao' ? 'active' : '' ?>" <?= $view === 'reposicao' ? 'aria-current="page"' : '' ?> href="<?= stockH(stockUrl($filtros, ['view' => 'reposicao', 'ordem' => $view === 'reposicao' ? $ordem : 'repor', 'direcao' => $view === 'reposicao' ? $direcao : 'desc'])) ?>#tabela-estoque">Reposição (<?= stockNumber($rows === null ? null : count($reposicao)) ?>)</a>
-        </nav>
+        </nav><?php endif ?>
         <?php if ($paginaRows): ?>
             <div class="st-table-scroll">
                 <table class="st-table">
@@ -469,12 +495,13 @@ $cards = [
                         <?= stockSortHeader('empresa', 'Empresa', $filtros, $ordem, $direcao) ?>
                         <?= stockSortHeader('nome_exibicao', 'Produto', $filtros, $ordem, $direcao) ?>
                         <?= stockSortHeader('categoria', 'Categoria', $filtros, $ordem, $direcao) ?>
-                        <?= stockSortHeader('quantidade', 'Qtd.', $filtros, $ordem, $direcao, true) ?>
-                        <?= stockSortHeader('minimo', 'Mín.', $filtros, $ordem, $direcao, true) ?>
+                        <?= stockSortHeader('quantidade', $central ? 'Saldo estoque' : 'Qtd.', $filtros, $ordem, $direcao, true) ?>
+                        <?php if (!$central): ?><?= stockSortHeader('minimo', 'Mín.', $filtros, $ordem, $direcao, true) ?><?php endif ?>
                         <?php if ($view === 'reposicao'): ?>
                             <?= stockSortHeader('repor', 'Repor', $filtros, $ordem, $direcao, true) ?>
                         <?php else: ?>
                             <?= stockSortHeader('qtd_lotes', 'Saldo dos lotes', $filtros, $ordem, $direcao, true) ?>
+                            <?php if ($central): ?><?= stockSortHeader('diferenca', 'Diferença', $filtros, $ordem, $direcao, true) ?><?php endif ?>
                             <?= stockSortHeader('valor_lotes', 'Valor dos lotes', $filtros, $ordem, $direcao, true) ?>
                             <?= stockSortHeader('situacao', 'Situação', $filtros, $ordem, $direcao) ?>
                             <?php if ($podeConciliar): ?><th scope="col">Ações</th><?php endif ?>
@@ -485,18 +512,19 @@ $cards = [
                         <tr>
                             <td><?= stockH($r['empresa']) ?></td>
                             <td class="st-product"><?php if ($r['produto_valido'] !== null && $r['empresa_ativa'] !== null): ?>
-                                    <a class="st-link" href="product_stock_details.php?empresa=<?= (int) $r['id_empresa'] ?>&amp;produto=<?= (int) $r['id_produto'] ?>" title="Consultar os lotes e conciliar estoque"><?= stockH($r['nome_exibicao']) ?></a>
+                                    <a class="st-link" href="product_stock_details.php?empresa=<?= (int) $r['id_empresa'] ?>&amp;produto=<?= (int) $r['id_produto'] ?><?= $central ? '&amp;origem=conciliacao' : '' ?>" title="Consultar os lotes e conciliar estoque"><?= stockH($r['nome_exibicao']) ?></a>
                                 <?php else: ?><?= stockH($r['nome_exibicao']) ?><?php endif ?>
                                 <?php if ((int) $r['registros_estoque'] === 1): ?><br><span class="st-note">Estoque #<?= (int) $r['id_estoque'] ?></span><?php endif ?>
                                 <?php if ((int) $r['aparelhos'] > 0): ?><br><span class="st-note"><?= stockNumber($r['aparelhos']) ?> aparelho(s) identificado(s)</span><?php endif ?>
                             </td>
                             <td><?= stockH($r['categoria']) ?></td>
                             <td class="num"><?= stockNumber($r['quantidade']) ?></td>
-                            <td class="num"><?= stockNumber($r['minimo']) ?></td>
+                            <?php if (!$central): ?><td class="num"><?= stockNumber($r['minimo']) ?></td><?php endif ?>
                             <?php if ($view === 'reposicao'): ?>
                                 <td class="num"><strong><?= stockNumber($r['repor']) ?></strong></td>
                             <?php else: ?>
                                 <td class="num"><?= stockNumber($r['qtd_lotes']) ?></td>
+                                <?php if ($central): ?><td class="num"><strong><?= $r['diferenca'] > 0 ? '+' : '' ?><?= stockNumber($r['diferenca']) ?></strong></td><?php endif ?>
                                 <td class="num"><?= stockH(stockMoney($r['valor_lotes'])) ?><?php if ((int) $r['sem_preco'] > 0): ?><br><span class="st-note">Parcial</span><?php endif ?></td>
                                 <td>
                                     <span class="st-status <?= stockH($labels[$r['situacao']][1]) ?>"><?= stockH($labels[$r['situacao']][0]) ?></span>
@@ -507,13 +535,13 @@ $cards = [
                                 <?php if ($podeConciliar): ?>
                                     <td><?php if ((int) $r['registros_estoque'] === 1 && $r['produto_valido'] !== null && $r['empresa_ativa'] !== null): ?>
                                         <?php if ($r['divergente']): ?>
-                                            <a class="st-action" href="product_stock_details.php?empresa=<?= (int) $r['id_empresa'] ?>&amp;produto=<?= (int) $r['id_produto'] ?>"><i class="fas fa-check-double" aria-hidden="true"></i> Conciliar</a>
+                                            <a class="st-action" href="product_stock_details.php?empresa=<?= (int) $r['id_empresa'] ?>&amp;produto=<?= (int) $r['id_produto'] ?><?= $central ? '&amp;origem=conciliacao' : '' ?>"><i class="fas fa-check-double" aria-hidden="true"></i> Conciliar</a>
                                         <?php elseif ($is_superadmin): ?>
                                             <a class="st-action" href="product_stock_edit.php?id=<?= (int) $r['id_estoque'] ?>"><i class="fas fa-pen" aria-hidden="true"></i> Editar</a>
                                         <?php else: ?>
                                             <a class="st-action" href="product_stock_details.php?empresa=<?= (int) $r['id_empresa'] ?>&amp;produto=<?= (int) $r['id_produto'] ?>"><i class="fas fa-eye" aria-hidden="true"></i> Conferir</a>
                                         <?php endif ?>
-                                    <?php else: ?><span class="st-note">Conferir registro</span><?php endif ?></td>
+                                    <?php elseif ($central && $r['produto_valido'] !== null && $r['empresa_ativa'] !== null): ?><a class="st-action" href="product_stock_details.php?empresa=<?= (int) $r['id_empresa'] ?>&amp;produto=<?= (int) $r['id_produto'] ?>&amp;origem=conciliacao">Conferir registro</a><?php else: ?><span class="st-note">Conferir cadastro</span><?php endif ?></td>
                                 <?php endif ?>
                             <?php endif ?>
                         </tr>
@@ -540,7 +568,7 @@ $cards = [
                 </nav>
             </div>
         <?php else: ?>
-            <div class="st-empty"><?= $rows === null ? 'Não foi possível consultar o estoque.' : ($view === 'reposicao' ? 'Nenhuma reposição sugerida com os filtros atuais.' : 'Nenhum produto encontrado com os filtros atuais.') ?></div>
+            <div class="st-empty"><?= $rows === null ? 'Não foi possível consultar o estoque.' : ($central ? 'Nenhuma divergência encontrada com os filtros atuais.' : ($view === 'reposicao' ? 'Nenhuma reposição sugerida com os filtros atuais.' : 'Nenhum produto encontrado com os filtros atuais.')) ?></div>
         <?php endif ?>
     </section>
 </div>

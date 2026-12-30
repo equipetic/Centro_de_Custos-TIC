@@ -86,7 +86,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         // Valida a data e trava os pares antes de consultar o saldo para a saída.
         $dt = DateTimeImmutable::createFromFormat('!Y-m-d', $data_saida);
         if (!$dt || $dt->format('Y-m-d') !== $data_saida) throw new DomainException('Data de saída inválida.');
-        $stmt = $mysqli->prepare("SELECT controla_serie FROM produtos WHERE id = ?");
+        $stmt = $mysqli->prepare("SELECT controla_serie FROM produtos WHERE id = ? FOR UPDATE");
         $stmt->bind_param('i', $id_produto);
         $stmt->execute();
         $produtoAtual = $stmt->get_result()->fetch_assoc();
@@ -284,6 +284,10 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             $stmt_transfer->close();
         }
 
+        // Verificação final dos pares: qualquer inconsistência desfaz a saída e a transferência.
+        foreach ($pares as $idEmpresa) {
+            ticConferirPar(ticLotes($mysqli, $idEmpresa, $id_produto, true), ticSaldos($mysqli, $idEmpresa, $id_produto, true));
+        }
         $mysqli->commit();
         $emTransacao = false;
         $_SESSION['success'] = 'Saída de produto registrada com sucesso!';

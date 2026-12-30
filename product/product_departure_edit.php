@@ -1,8 +1,9 @@
 <?php
 include(__DIR__ . '/../config/config.php');
 include(__DIR__ . '/../protect/require_superadmin.php');
-require_once(__DIR__ . '/produto_funcoes.php');
+require_once(__DIR__ . '/stock_lot_rules.php');
 garantirEstruturaProdutos($mysqli);
+mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
 
 $nome = $_SESSION['usuario_nome'] ?? 'Usuário';
 $partes = explode(' ', trim($nome));
@@ -48,11 +49,21 @@ if (!$saida) {
     exit();
 }
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+if (empty($_SESSION['csrf_token'])) $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+function snapshotEdicaoSaida(array $saida, array $aparelhos): string {
+    return hash('sha256', serialize([(string) $saida['quantidade'], (int) $saida['id_lote'],
+        (int) $saida['id_produto'], (int) $saida['id_empresa'], $aparelhos]));
+}
 
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (!is_string($_POST['csrf_token'] ?? null) || !hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
+        $_SESSION['error'] = 'Sessão do formulário expirada. Reabra a edição.';
+        header("Location: product_departure_edit.php?id=" . $id_saida); exit;
+    }
     $id_setor       = filter_input(INPUT_POST, 'id_setor', FILTER_VALIDATE_INT);
     $responsavel    = trim($_POST['responsavel'] ?? '');
-    $quantidade     = (float) str_replace(',', '.', $_POST['quantidade'] ?? '');
+    $quantidadeRaw  = $_POST['quantidade'] ?? '';
+    $quantidade     = is_string($quantidadeRaw) && preg_match('/^\d+(?:[.,]0+)?$/D', $quantidadeRaw) ? (float) str_replace(',', '.', $quantidadeRaw) : 0;
     $valor_unitario = (float) str_replace(',', '.', preg_replace('/[^0-9,\.]/', '', $_POST['valor_unitario'] ?? ''));
     $tipo_custo     = $_POST['tipo_custo'] ?? '';
     $data_saida     = $_POST['data_saida'] ?? '';
@@ -62,7 +73,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $observacao     = trim($_POST['observacao'] ?? '');
 
     if (
-        !$id_setor || $responsavel === '' || $quantidade <= 0 || empty($tipo_custo) ||
+        !$id_setor || $responsavel === '' || $quantidade <= 0 || $quantidade > 2147483647 || empty($tipo_custo) ||
         empty($data_saida) || $numero_ticket === '' || !$id_cidade || !$id_estado
     ) {
         $_SESSION['error'] = 'Preencha todos os campos obrigatórios corretamente.';
@@ -88,6 +99,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         // IMEIs desmarcados voltam ao lote de origem
         $vinculados = aparelhosDaSaida($mysqli, $id_saida);
+        if (!is_string($_POST['snapshot_saida'] ?? null) || !hash_equals(snapshotEdicaoSaida($atual, $vinculados), $_POST['snapshot_saida']))
+            throw new DomainException('A movimentação foi alterada desde a consulta. Revise a saída novamente.');
         $devolver   = [];
         if ($vinculados) {
             $mantidos  = array_intersect(array_keys($vinculados), array_map('intval', (array) ($_POST['aparelhos'] ?? [])));
@@ -104,78 +117,70 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $delta = $quantidade - (float) $atual['quantidade'];
 
         // Se a quantidade mudou, ajusta o lote de origem e o estoque total na mesma proporção
+        if (abs($delta) > 0.0001 || $devolver) {
+            if (empty($atual['id_lote']))
+                throw new DomainException('Saída antiga sem lote vinculado. Não é possível alterar quantidade ou aparelhos por aqui; revise a movimentação e o estoque.');
+            if ((float) $atual['quantidade'] !== (float) (int) $atual['quantidade'])
+                throw new DomainException('Quantidade histórica fracionada. Revise a movimentação antes de alterar.');
+            $produtoId = (int) $atual['id_produto'];
+            $stmt = $mysqli->prepare("SELECT controla_serie FROM produtos WHERE id = ? FOR UPDATE");
+            $stmt->bind_param('i', $produtoId);
+            $stmt->execute();
+            $produtoAtual = $stmt->get_result()->fetch_assoc();
+            $stmt->close();
+            if (!$produtoAtual) throw new DomainException('Produto inválido.');
+            if ((bool) $produtoAtual['controla_serie'] && $delta > 0)
+                throw new DomainException('Para acrescentar aparelhos, registre uma nova saída com identificação.');
+            $stmt = $mysqli->prepare("SELECT id_empresa, id_produto FROM entrada_produto WHERE id_entrada = ?");
+            $stmt->bind_param('i', $atual['id_lote']);
+            $stmt->execute();
+            $origem = $stmt->get_result()->fetch_assoc();
+            $stmt->close();
+            if (!$origem || (int) $origem['id_produto'] !== $produtoId)
+                throw new DomainException('Lote de origem inválido. Revise seu vínculo.');
+            $empresaOrigem = (int) $origem['id_empresa'];
+            $empresaSaida = (int) $atual['id_empresa'];
+            // As transferências históricas têm registro agregado sem vínculo individual de ajuste.
+            // Preserve suas quantidades e trilha de auditoria; metadados ainda podem ser editados.
+            $obsTransferencia = "Transferência - saída #$id_saida";
+            $stmt = $mysqli->prepare("SELECT id_entrada FROM entrada_produto WHERE id_empresa = ? AND id_produto = ? AND observacao = ?");
+            $stmt->bind_param('iis', $empresaSaida, $produtoId, $obsTransferencia);
+            $stmt->execute();
+            $ehTransferencia = $stmt->get_result()->num_rows > 0;
+            $stmt->close();
+            if ($empresaOrigem !== $empresaSaida || $ehTransferencia)
+                throw new DomainException('A quantidade e os aparelhos de uma transferência não podem ser alterados nesta tela. Solicite revisão da transferência.');
+            $lotesOrigem = ticLotes($mysqli, $empresaOrigem, $produtoId, true);
+            $saldosOrigem = ticSaldos($mysqli, $empresaOrigem, $produtoId, true);
+            ticConferirPar($lotesOrigem, $saldosOrigem);
+            if (!isset($lotesOrigem[(int) $atual['id_lote']])) throw new DomainException('Lote de origem não localizado.');
+        }
+
         if (abs($delta) > 0.0001) {
-
-            if (!empty($atual['id_lote'])) {
-                $stmt = $mysqli->prepare("SELECT quantidade, id_empresa, id_produto FROM entrada_produto WHERE id_entrada = ? FOR UPDATE");
-                $stmt->bind_param('i', $atual['id_lote']);
-                $stmt->execute();
-                $lote = $stmt->get_result()->fetch_assoc();
-                if (!$lote) throw new Exception('Lote de origem vinculado a esta saída não foi encontrado.');
-
-                $novo_qtd_lote = $lote['quantidade'] - $delta;
-                if ($novo_qtd_lote < 0) throw new Exception('Quantidade solicitada é maior do que o disponível no lote de origem.');
-
-                $stmt = $mysqli->prepare("UPDATE entrada_produto SET quantidade = ? WHERE id_entrada = ?");
-                $stmt->bind_param('di', $novo_qtd_lote, $atual['id_lote']);
-                $stmt->execute();
-
-                $id_empresa_estoque = $lote['id_empresa'];
-                $id_produto_estoque = $lote['id_produto'];
-            } else {
-                // Registro antigo sem lote vinculado: ajusta o estoque direto pela empresa/produto da própria saída
-                $id_empresa_estoque = $atual['id_empresa'];
-                $id_produto_estoque = $atual['id_produto'];
-            }
-
-            // Saída que foi transferência: ajusta também o lote e o estoque criados no destino.
-            // Transferências antigas não têm esse lote, pois o destino não recebia estoque.
-            $obs_lote = "Transferência - saída #$id_saida";
-            $stmt = $mysqli->prepare("SELECT id_entrada, quantidade FROM entrada_produto
-                                      WHERE id_empresa = ? AND id_produto = ? AND observacao = ? FOR UPDATE");
-            $stmt->bind_param('iis', $atual['id_empresa'], $atual['id_produto'], $obs_lote);
+            $idLote = (int) $atual['id_lote'];
+            $idEstoque = (int) $saldosOrigem[0]['id_estoque'];
+            $novoLote = $lotesOrigem[$idLote]['quantidade'] - (int) $delta;
+            $novoEstoque = (int) $saldosOrigem[0]['quantidade'] - (int) $delta;
+            if ($novoLote < 0 || $novoEstoque < 0)
+                throw new DomainException('Estoque insuficiente para aumentar a quantidade desta saída.');
+            if ($novoLote > 2147483647 || $novoEstoque > 2147483647)
+                throw new DomainException('Limite de saldo do estoque excedido.');
+            $stmt = $mysqli->prepare("UPDATE entrada_produto SET quantidade = ? WHERE id_entrada = ?");
+            $stmt->bind_param('ii', $novoLote, $idLote);
             $stmt->execute();
-            $lote_destino = $stmt->get_result()->fetch_assoc();
-
-            if ($lote_destino) {
-                $novo_lote_destino = $lote_destino['quantidade'] + $delta;
-                if ($novo_lote_destino < 0) throw new Exception('Parte desta transferência já saiu do estoque da empresa de destino.');
-
-                $stmt = $mysqli->prepare("UPDATE entrada_produto
-                                          SET quantidade = ?, valor_total = valor_total + ? * valor_unitario
-                                          WHERE id_entrada = ?");
-                $stmt->bind_param('ddi', $novo_lote_destino, $delta, $lote_destino['id_entrada']);
-                $stmt->execute();
-
-                $stmt = $mysqli->prepare("UPDATE estoque SET quantidade = quantidade + ? WHERE id_empresa = ? AND id_produto = ?");
-                $stmt->bind_param('dii', $delta, $atual['id_empresa'], $atual['id_produto']);
-                $stmt->execute();
-            }
-
-            $stmt = $mysqli->prepare("SELECT quantidade FROM estoque WHERE id_empresa = ? AND id_produto = ? FOR UPDATE");
-            $stmt->bind_param('ii', $id_empresa_estoque, $id_produto_estoque);
+            $stmt->close();
+            $stmt = $mysqli->prepare("UPDATE estoque SET quantidade = ? WHERE id_estoque = ?");
+            $stmt->bind_param('ii', $novoEstoque, $idEstoque);
             $stmt->execute();
-            $estoque = $stmt->get_result()->fetch_assoc();
-            if (!$estoque) throw new Exception('Registro de estoque não encontrado para o produto e empresa do lote.');
-
-            $novo_estoque = $estoque['quantidade'] - $delta;
-            if ($novo_estoque < 0) throw new Exception('Estoque insuficiente para aumentar a quantidade desta saída.');
-
-            $stmt = $mysqli->prepare("UPDATE estoque SET quantidade = ? WHERE id_empresa = ? AND id_produto = ?");
-            $stmt->bind_param('dii', $novo_estoque, $id_empresa_estoque, $id_produto_estoque);
-            $stmt->execute();
+            $stmt->close();
         }
 
         foreach ($devolver as $id_aparelho) {
-            // Só volta se ainda estiver onde esta saída o deixou: fora do estoque (saída comum, a mais
-            // recente dele) ou no lote criado no destino (transferência)
-            $id_lote_destino = (int) ($lote_destino['id_entrada'] ?? 0);
+            // Só devolve um aparelho cuja última saída ainda é esta (transferências bloqueadas acima).
             $stmt = $mysqli->prepare("UPDATE produto_aparelhos a SET a.id_lote = ?, a.situacao = 'ESTOQUE'
-                                      WHERE a.id = ? AND (
-                                          (? > 0 AND a.situacao = 'ESTOQUE' AND a.id_lote = ?) OR
-                                          (? = 0 AND a.situacao = 'SAIDA' AND
-                                           NOT EXISTS (SELECT 1 FROM saida_aparelhos x WHERE x.id_aparelho = a.id AND x.id_saida > ?)))");
-            $stmt->bind_param('iiiiii', $atual['id_lote'], $id_aparelho, $id_lote_destino, $id_lote_destino, $id_lote_destino, $id_saida);
+                                      WHERE a.id = ? AND a.situacao = 'SAIDA'
+                                        AND NOT EXISTS (SELECT 1 FROM saida_aparelhos x WHERE x.id_aparelho = a.id AND x.id_saida > ?)");
+            $stmt->bind_param('iii', $atual['id_lote'], $id_aparelho, $id_saida);
             $stmt->execute();
             if ($stmt->affected_rows !== 1) {
                 throw new Exception("O aparelho {$vinculados[$id_aparelho]} já foi movimentado depois desta saída e não pode voltar por aqui.");
@@ -184,11 +189,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $stmt->bind_param('ii', $id_saida, $id_aparelho);
             $stmt->execute();
         }
-        if (abs($delta) > 0.0001) {
-            if (!empty($atual['id_lote'])) conferirAparelhosDoLote($mysqli, (int) $atual['id_lote']);
-            if (!empty($lote_destino))     conferirAparelhosDoLote($mysqli, (int) $lote_destino['id_entrada']);
-        }
-
         $stmt = $mysqli->prepare("UPDATE saida_produto SET
                 id_setor = ?, responsavel = ?, quantidade = ?, valor_unitario = ?, tipo_custo = ?,
                 data_saida = ?, numero_ticket = ?, id_cidade = ?, id_estado = ?, observacao = ?
@@ -200,12 +200,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         );
         $stmt->execute();
 
+        if (abs($delta) > 0.0001 || $devolver) {
+            ticConferirPar(ticLotes($mysqli, $empresaOrigem, $produtoId, true), ticSaldos($mysqli, $empresaOrigem, $produtoId, true));
+        }
         $mysqli->commit();
         $_SESSION['success'] = 'Saída de produto atualizada com sucesso!';
         header("Location: product_rel_departure.php");
         exit();
 
-    } catch (Exception $e) {
+    } catch (Throwable $e) {
         $mysqli->rollback();
         $_SESSION['error'] = 'Erro ao atualizar a saída: ' . $e->getMessage();
         header("Location: product_departure_edit.php?id=" . $id_saida);
@@ -292,6 +295,8 @@ $tipos_custo   = ['MANUTENCAO' => 'Manutenção', 'INVESTIMENTO' => 'Investiment
                     </div>
 
                     <form method="POST" action="">
+                        <input type="hidden" name="csrf_token" value="<?= h($_SESSION['csrf_token']) ?>">
+                        <input type="hidden" name="snapshot_saida" value="<?= h(snapshotEdicaoSaida($saida, $aparelhos)) ?>">
                         <div class="form-group">
                             <label class="form-label">Setor <span class="form-required">*</span></label>
                             <select class="form-control" name="id_setor" required>
@@ -326,7 +331,7 @@ $tipos_custo   = ['MANUTENCAO' => 'Manutenção', 'INVESTIMENTO' => 'Investiment
                                 <label class="form-label">Quantidade <span class="form-required">*</span></label>
                                 <input type="number" step="1" min="1" class="form-control" name="quantidade" id="quantidade" required
                                        value="<?= htmlspecialchars($saida['quantidade']) ?>" <?= $so_aparelhos ? 'readonly' : '' ?>>
-                                <span class="form-hint"><?= $so_aparelhos ? 'Acompanha os IMEIs marcados acima.' : 'Alterar a quantidade ajusta automaticamente o lote e o estoque.' ?></span>
+                                <span class="form-hint"><?= $so_aparelhos ? 'Acompanha os IMEIs marcados acima.' : 'Alterar a quantidade exige lote vinculado e saldo consistente; transferências não permitem ajuste nesta tela.' ?></span>
                             </div>
                             <div class="form-group">
                                 <label class="form-label">Valor Unitário <span class="form-required">*</span></label>

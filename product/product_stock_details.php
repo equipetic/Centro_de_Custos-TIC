@@ -12,7 +12,9 @@ $produto = filter_input(INPUT_GET, 'produto', FILTER_VALIDATE_INT, ['options' =>
 if (!$empresa || !$produto) {
     header('Location: product_stock.php'); exit;
 }
-$url = 'product_stock_details.php?' . http_build_query(['empresa' => $empresa, 'produto' => $produto]);
+$daCentral = ($_GET['origem'] ?? '') === 'conciliacao' && in_array($_SESSION['nivel_acesso'] ?? '', ['ADMIN','SUPERADMIN'], true);
+$url = 'product_stock_details.php?' . http_build_query(['empresa' => $empresa, 'produto' => $produto] + ($daCentral ? ['origem' => 'conciliacao'] : []));
+$urlVoltar = $daCentral ? 'product_stock.php?view=conciliacao' : 'product_stock.php';
 $superadmin = ($_SESSION['nivel_acesso'] ?? '') === 'SUPERADMIN';
 $podeConciliar = in_array($_SESSION['nivel_acesso'] ?? '', ['ADMIN', 'SUPERADMIN'], true);
 $nome = $_SESSION['usuario_nome'] ?? 'Usuário';
@@ -99,6 +101,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $alterados++;
         }
         $hist->close();
+        ticConferirPar(ticLotes($mysqli, $empresa, $produto, true), ticSaldos($mysqli, $empresa, $produto, true));
         $mysqli->commit();
         $emTransacao = false;
         $_SESSION['success'] = $alterados ? 'Conciliação realizada. A justificativa foi registrada no histórico.' : 'Estoque já conciliado. Nenhum valor foi modificado.';
@@ -179,7 +182,7 @@ $stmt->close();
 <div class="overlay" id="overlay" onclick="toggleSidebar()"></div>
 <?php include(__DIR__ . '/../sidebar.php'); ?>
 <main class="main"><div class="det">
-    <header class="det-head"><div><a class="det-link" href="product_stock.php"><i class="fas fa-arrow-left"></i> Estoque</a><h1><?= detalheH(rotuloProduto($cadastro)) ?></h1><p class="det-sub"><?= detalheH($cadastro['empresa']) ?> · Lotes e conciliação</p></div>
+    <header class="det-head"><div><a class="det-link" href="<?= detalheH($urlVoltar) ?>"><i class="fas fa-arrow-left"></i> <?= $daCentral ? 'Central de conciliação' : 'Estoque' ?></a><h1><?= detalheH(rotuloProduto($cadastro)) ?></h1><p class="det-sub"><?= detalheH($cadastro['empresa']) ?> · Lotes e conciliação</p></div>
     <span class="det-badge <?= $saldo !== $soma || $pendencias ? 'warn' : '' ?>"><?= $saldo === $soma && !$pendencias ? 'Conciliado' : 'Conferência necessária' ?></span></header>
     <?php foreach (['success','error'] as $tipo): if (isset($_SESSION[$tipo])): ?>
         <div class="alert alert-<?= $tipo === 'error' ? 'danger' : 'success' ?>"><?= detalheH($_SESSION[$tipo]) ?></div>

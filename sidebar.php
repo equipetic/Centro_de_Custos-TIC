@@ -31,6 +31,9 @@ $iniciais ??= strtoupper(substr($partes[0], 0, 1) . (isset($partes[1]) ? substr(
 
     <div class="dropdown-container">
       <a href="/centro_de_custos/product/product_stock.php">Estoque</a>
+      <?php if (in_array($_SESSION['nivel_acesso'] ?? '', ['ADMIN', 'SUPERADMIN'], true)): ?>
+      <a href="/centro_de_custos/product/product_stock.php?view=conciliacao">Conciliação de estoque</a>
+      <?php endif; ?>
       <a href="/centro_de_custos/product/product_menu.php">Produto</a>
       <a href="/centro_de_custos/product/product_devices.php">Aparelhos / IMEI</a>
       <a href="/centro_de_custos/product/product_entry.php">Entrada</a>
