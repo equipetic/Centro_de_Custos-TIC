@@ -1,261 +1,548 @@
 <?php
-include(__DIR__ . '/../protect/protect.php');
-include(__DIR__ . '/../config/config.php');
+require_once(__DIR__ . '/../protect/protect.php');
+require(__DIR__ . '/../config/config.php');
 require_once(__DIR__ . '/produto_funcoes.php');
+// Mantém a inicialização de estrutura já utilizada pelo módulo.
 garantirEstruturaProdutos($mysqli);
 
 $nome = $_SESSION['usuario_nome'] ?? 'Usuário';
-$partes = explode(' ', trim($nome));
-$iniciais = strtoupper(substr($partes[0], 0, 1) . (isset($partes[1]) ? substr($partes[1], 0, 1) : ''));
-$primeiro_nome = $partes[0];
 $is_superadmin = ($_SESSION['nivel_acesso'] ?? '') === 'SUPERADMIN';
 
-$total_produtos = $mysqli->query("SELECT COUNT(*) as total FROM estoque")->fetch_assoc()['total'];
-$estoque_baixo  = $mysqli->query("SELECT COUNT(*) as total FROM estoque e JOIN produtos p ON p.id = e.id_produto WHERE e.quantidade < COALESCE(p.estoque_minimo, " . ESTOQUE_MINIMO_PADRAO . ")")->fetch_assoc()['total'];
-$total_itens    = $mysqli->query("SELECT SUM(quantidade) as total FROM estoque")->fetch_assoc()['total'];
+function stockH($v): string {
+    return htmlspecialchars((string) $v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+}
+function stockNumber($v): string {
+    return $v === null ? '—' : number_format((float) $v, 0, ',', '.');
+}
+function stockMoney($v): string {
+    return $v === null ? '—' : 'R$ ' . number_format((float) $v, 2, ',', '.');
+}
+function stockGet(string $name): string {
+    $v = $_GET[$name] ?? '';
+    return is_string($v) ? trim($v) : '';
+}
+function stockQuery(mysqli $db, string $sql, string $types, array $params, array &$errors, string $label): ?array {
+    $stmt = null;
+    try {
+        $stmt = $db->prepare($sql);
+        if (!$stmt) throw new RuntimeException('Falha na preparação.');
+        if ($types !== '' && !$stmt->bind_param($types, ...$params)) throw new RuntimeException('Falha nos parâmetros.');
+        if (!$stmt->execute()) throw new RuntimeException('Falha na consulta.');
+        $result = $stmt->get_result();
+        if (!$result) throw new RuntimeException('Resultado indisponível.');
+        return $result->fetch_all(MYSQLI_ASSOC);
+    } catch (Throwable $e) {
+        $errors[$label] = true;
+        error_log('Estoque TIC [' . $label . ']: ' . $e->getMessage());
+        return null;
+    } finally {
+        if ($stmt instanceof mysqli_stmt) $stmt->close();
+    }
+}
+function stockUrl(array $filtros, array $overrides = []): string {
+    $params = array_filter(array_replace($filtros, $overrides), static fn($v) => $v !== '' && $v !== null);
+    return 'product_stock.php' . ($params ? '?' . http_build_query($params) : '');
+}
+function stockSortHeader(string $key, string $label, array $filtros, string $ordem, string $direcao, bool $numeric = false): string {
+    $active = $ordem === $key;
+    $next = $active && $direcao === 'asc' ? 'desc' : 'asc';
+    $url = stockUrl($filtros, ['ordem' => $key, 'direcao' => $next, 'pagina' => '']);
+    return '<th scope="col"' . ($numeric ? ' class="num"' : '') .
+           ($active ? ' aria-sort="' . ($direcao === 'asc' ? 'ascending' : 'descending') . '"' : '') .
+           '><a class="st-sort" href="' . stockH($url) . '#tabela-estoque">' . stockH($label) .
+           ' <i class="fas ' . ($active ? ($direcao === 'asc' ? 'fa-sort-up' : 'fa-sort-down') : 'fa-sort') .
+           '" aria-hidden="true"></i></a></th>';
+}
+function stockCsvText($v): string {
+    $v = (string) $v;
+    // Impede que texto de cadastro seja interpretado como fórmula pelo Excel.
+    return preg_match('/^[\s]*[=+\-@]/u', $v) ? "'" . $v : $v;
+}
+
+$errors = [];
+$empresas = stockQuery($mysqli, 'SELECT id, nome, ativo FROM empresas ORDER BY nome, id', '', [], $errors, 'empresas');
+$categorias = stockQuery($mysqli, 'SELECT id, nome FROM categorias_produto ORDER BY nome, id', '', [], $errors, 'categorias');
+$marcas = stockQuery($mysqli, "SELECT DISTINCT TRIM(marca) AS marca FROM produtos WHERE marca IS NOT NULL AND TRIM(marca) <> '' ORDER BY marca", '', [], $errors, 'marcas');
+
+$empresa = stockGet('empresa');
+$empresa = ctype_digit($empresa) && (int) $empresa > 0 ? (string) (int) $empresa : '';
+$categoria = stockGet('categoria');
+$categoria = $categoria === '-1' || (ctype_digit($categoria) && (int) $categoria > 0) ? $categoria : '';
+$marca = mb_substr(stockGet('marca'), 0, 100);
+$busca = mb_substr(stockGet('busca'), 0, 100);
+$status = stockGet('status');
+if (!in_array($status, ['normal', 'baixo', 'zerado', 'divergente', 'inativo'], true)) $status = '';
+$view = stockGet('view') === 'reposicao' ? 'reposicao' : 'estoque';
+$ordem = stockGet('ordem');
+$ordens = ['empresa', 'nome_exibicao', 'categoria', 'quantidade', 'minimo', 'qtd_lotes', 'valor_lotes', 'situacao', 'repor'];
+if (!in_array($ordem, $ordens, true) || ($ordem === 'repor' && $view !== 'reposicao') ||
+    ($view === 'reposicao' && in_array($ordem, ['qtd_lotes', 'valor_lotes', 'situacao'], true))) {
+    $ordem = $view === 'reposicao' ? 'repor' : 'empresa';
+    $direcao = $view === 'reposicao' ? 'desc' : 'asc';
+} else {
+    $direcao = stockGet('direcao') === 'desc' ? 'desc' : 'asc';
+}
+$porPagina = (int) stockGet('limite');
+if (!in_array($porPagina, [10, 20, 50, 100], true)) $porPagina = 20;
+$filtros = ['empresa' => $empresa, 'categoria' => $categoria, 'marca' => $marca, 'busca' => $busca, 'status' => $status,
+            'view' => $view === 'reposicao' ? $view : '', 'ordem' => $ordem, 'direcao' => $direcao, 'limite' => $porPagina];
+
+$where = [];
+$types = '';
+$params = [];
+if ($empresa !== '') {
+    $where[] = 'x.id_empresa = ?'; $types .= 'i'; $params[] = (int) $empresa;
+}
+if ($categoria === '-1') $where[] = 'c.id IS NULL';
+elseif ($categoria !== '') {
+    $where[] = 'p.id_categoria = ?'; $types .= 'i'; $params[] = (int) $categoria;
+}
+if ($marca !== '') {
+    $where[] = "TRIM(COALESCE(p.marca, '')) = ?"; $types .= 's'; $params[] = $marca;
+}
+if ($busca !== '') {
+    $where[] = "(p.nome LIKE ? OR p.marca LIKE ? OR p.modelo LIKE ?)";
+    $types .= 'sss';
+    $like = '%' . $busca . '%';
+    array_push($params, $like, $like, $like);
+}
+$whereSql = $where ? ' WHERE ' . implode(' AND ', $where) : '';
+
+// Um único registro por produto/empresa, sem multiplicar os valores ao juntar lotes.
+// Inclui lotes com saldo sem registro correspondente em estoque para sinalizar divergências.
+// A estimativa é quantidade remanescente x preço do lote, sem frete, como no dashboard.
+$rows = stockQuery($mysqli, "
+    SELECT x.id_empresa, x.id_produto, x.id_estoque, x.registros_estoque,
+           x.quantidade, x.qtd_lotes, x.valor_lotes, x.sem_preco, x.lote_negativo,
+           emp.nome AS empresa, emp.ativo AS empresa_ativa,
+           p.id AS produto_valido, p.nome, p.marca, p.modelo, p.ativo,
+           c.nome AS categoria, COALESCE(p.estoque_minimo, " . ESTOQUE_MINIMO_PADRAO . ") AS minimo,
+           COALESCE(ap.total, 0) AS aparelhos
+    FROM (
+        SELECT id_empresa, id_produto, MIN(id_estoque) AS id_estoque,
+               COUNT(id_estoque) AS registros_estoque,
+               SUM(qtd_estoque) AS quantidade, SUM(qtd_lote) AS qtd_lotes,
+               SUM(valor) AS valor_lotes, SUM(sem_preco) AS sem_preco, SUM(lote_negativo) AS lote_negativo
+        FROM (
+            SELECT id_empresa, id_produto, id_estoque, COALESCE(quantidade, 0) AS qtd_estoque,
+                   0 AS qtd_lote, 0 AS valor, 0 AS sem_preco, 0 AS lote_negativo
+            FROM estoque
+            UNION ALL
+            SELECT id_empresa, id_produto, NULL, 0, COALESCE(quantidade, 0),
+                   CASE WHEN quantidade > 0 AND valor_unitario >= 0 THEN quantidade * valor_unitario ELSE 0 END,
+                   CASE WHEN quantidade > 0 AND (valor_unitario IS NULL OR valor_unitario < 0) THEN quantidade ELSE 0 END,
+                   CASE WHEN quantidade < 0 THEN 1 ELSE 0 END
+            FROM entrada_produto WHERE COALESCE(quantidade, 0) <> 0
+        ) AS saldos
+        GROUP BY id_empresa, id_produto
+    ) x
+    LEFT JOIN empresas emp ON emp.id = x.id_empresa
+    LEFT JOIN produtos p ON p.id = x.id_produto
+    LEFT JOIN categorias_produto c ON c.id = p.id_categoria
+    LEFT JOIN (
+        SELECT l.id_empresa, l.id_produto, COUNT(*) AS total
+        FROM produto_aparelhos a JOIN entrada_produto l ON l.id_entrada = a.id_lote
+        WHERE a.situacao = 'ESTOQUE'
+        GROUP BY l.id_empresa, l.id_produto
+    ) ap ON ap.id_empresa <=> x.id_empresa AND ap.id_produto <=> x.id_produto
+    $whereSql
+    ORDER BY COALESCE(emp.nome, ''), COALESCE(p.nome, ''), x.id_empresa, x.id_produto",
+    $types, $params, $errors, 'estoque');
+
+$filtrados = [];
+$reposicao = [];
+$totais = ['valor' => 0.0, 'unidades' => 0, 'baixo' => 0, 'zerado' => 0, 'aparelhos' => 0, 'divergencias' => 0, 'sem_preco' => 0, 'repor' => 0, 'repor_pendente' => 0];
+$distribuicao = [];
+foreach ($rows ?? [] as $r) {
+    $qtd = (int) $r['quantidade'];
+    $qtdLotes = (int) $r['qtd_lotes'];
+    $minimo = max(0, (int) $r['minimo']);
+    $ativo = (int) $r['ativo'] === 1 && (int) $r['empresa_ativa'] === 1;
+    $problemas = [];
+    if ($r['empresa'] === null || $r['produto_valido'] === null) $problemas[] = 'Cadastro não vinculado';
+    if ((int) $r['registros_estoque'] === 0) $problemas[] = 'Sem registro de estoque';
+    if ((int) $r['registros_estoque'] > 1) $problemas[] = 'Registros de estoque duplicados';
+    if ($qtd !== $qtdLotes) $problemas[] = 'Saldo do estoque difere dos lotes';
+    if ($qtd < 0 || (int) $r['lote_negativo'] > 0) $problemas[] = 'Saldo negativo';
+    if ((int) $r['aparelhos'] > $qtdLotes) $problemas[] = 'IMEIs/séries acima do saldo dos lotes';
+    $divergente = count($problemas) > 0;
+    $situacao = $qtd < 0 ? 'negativo' : (!$ativo ? 'inativo' : ($qtd === 0 ? 'zerado' : ($qtd < $minimo ? 'baixo' : 'normal')));
+    $r['quantidade'] = $qtd;
+    $r['minimo'] = $minimo;
+    $r['nome_exibicao'] = $r['produto_valido'] === null ? 'Produto não vinculado' : rotuloProduto($r);
+    $r['empresa'] = $r['empresa'] ?? 'Empresa não vinculada';
+    $r['categoria'] = $r['categoria'] ?? 'Sem categoria';
+    $r['situacao'] = $situacao;
+    $r['problemas'] = $problemas;
+    $r['divergente'] = $divergente;
+    $r['repor'] = $ativo && !$divergente ? max(0, $minimo - $qtd) : 0;
+    // Filtro de divergências é independente da situação normal/baixo/zerado.
+    if ($status !== '' && ($status === 'divergente' ? !$divergente : $situacao !== $status)) continue;
+
+    $filtrados[] = $r;
+    $totais['valor'] += (float) $r['valor_lotes'];
+    $totais['unidades'] += $qtd;
+    $totais['baixo'] += (int) ($situacao === 'baixo');
+    $totais['zerado'] += (int) ($situacao === 'zerado');
+    $totais['aparelhos'] += (int) $r['aparelhos'];
+    $totais['divergencias'] += (int) $divergente;
+    $totais['sem_preco'] += (int) $r['sem_preco'];
+    $totais['repor'] += $r['repor'];
+    if ($ativo && $divergente && $qtd < $minimo) $totais['repor_pendente']++;
+    $distribuicao[$r['categoria']] = ($distribuicao[$r['categoria']] ?? 0) + $qtd;
+    if ($r['repor'] > 0) $reposicao[] = $r;
+}
+arsort($distribuicao, SORT_NUMERIC);
+$distribuicao = array_slice($distribuicao, 0, 6, true);
+$maxDistribuicao = $distribuicao ? max(0, max($distribuicao)) : 0;
+
+$labels = ['normal' => ['Normal', 'green'], 'baixo' => ['Baixo', 'amber'], 'zerado' => ['Zerado', 'red'], 'negativo' => ['Negativo', 'red'], 'inativo' => ['Inativo', 'gray']];
+$dadosTabela = $view === 'reposicao' ? $reposicao : $filtrados;
+usort($dadosTabela, static function ($a, $b) use ($ordem, $direcao) {
+    $numeric = in_array($ordem, ['quantidade', 'minimo', 'qtd_lotes', 'valor_lotes', 'repor'], true);
+    $cmp = $numeric ? ((float) $a[$ordem] <=> (float) $b[$ordem]) : strnatcasecmp((string) $a[$ordem], (string) $b[$ordem]);
+    if ($cmp !== 0) return $direcao === 'desc' ? -$cmp : $cmp;
+    return strnatcasecmp($a['empresa'] . '|' . $a['nome_exibicao'], $b['empresa'] . '|' . $b['nome_exibicao'])
+           ?: ((int) $a['id_produto'] <=> (int) $b['id_produto']);
+});
+
+// Exportação da seleção completa, não apenas da página exibida.
+if (stockGet('export') === 'csv') {
+    if ($rows === null) {
+        http_response_code(503);
+        die('Não foi possível carregar os dados do estoque. Tente novamente.');
+    }
+    header('Content-Type: text/csv; charset=UTF-8');
+    header('Content-Disposition: attachment; filename="' . ($view === 'reposicao' ? 'reposicao_estoque.csv' : 'inventario_estoque.csv') . '"');
+    header('X-Content-Type-Options: nosniff');
+    $out = fopen('php://output', 'w');
+    fwrite($out, "\xEF\xBB\xBF");
+    if ($view === 'reposicao') {
+        fputcsv($out, ['Empresa', 'Produto', 'Categoria', 'Marca', 'Quantidade', 'Estoque mínimo', 'Reposição mínima'], ';', '"', '');
+        foreach ($dadosTabela as $r) fputcsv($out, [
+            stockCsvText($r['empresa']), stockCsvText($r['nome_exibicao']), stockCsvText($r['categoria']), stockCsvText($r['marca']),
+            $r['quantidade'], $r['minimo'], $r['repor']
+        ], ';', '"', '');
+    } else {
+        fputcsv($out, ['ID Estoque', 'Empresa', 'Produto', 'Categoria', 'Marca', 'Quantidade', 'Estoque mínimo', 'Saldo dos lotes', 'Valor estimado dos lotes (sem frete)', 'Aparelhos identificados', 'Status', 'Divergências', 'Unidades em lotes sem preço válido'], ';', '"', '');
+        foreach ($dadosTabela as $r) fputcsv($out, [
+            (int) $r['registros_estoque'] === 1 ? (int) $r['id_estoque'] : '', stockCsvText($r['empresa']), stockCsvText($r['nome_exibicao']),
+            stockCsvText($r['categoria']), stockCsvText($r['marca']), $r['quantidade'], $r['minimo'], $r['qtd_lotes'],
+            number_format((float) $r['valor_lotes'], 2, ',', ''), $r['aparelhos'], $labels[$r['situacao']][0],
+            stockCsvText(implode(' | ', $r['problemas'])), $r['sem_preco']
+        ], ';', '"', '');
+    }
+    fclose($out);
+    exit;
+}
+
+$paginas = max(1, (int) ceil(count($dadosTabela) / $porPagina));
+$pagina = max(1, min($paginas, filter_input(INPUT_GET, 'pagina', FILTER_VALIDATE_INT) ?: 1));
+$paginaRows = array_slice($dadosTabela, ($pagina - 1) * $porPagina, $porPagina);
+$cards = [
+    ['Valor dos lotes em estoque', stockMoney($rows === null ? null : $totais['valor']), 'Estimativa sem frete', 'fa-coins', 'blue'],
+    ['Unidades em estoque', stockNumber($rows === null ? null : $totais['unidades']), stockNumber($rows === null ? null : count($filtrados)) . ' combinações produto/empresa', 'fa-boxes-stacked', 'blue'],
+    ['Estoque baixo', stockNumber($rows === null ? null : $totais['baixo']), 'Saldo positivo abaixo do mínimo', 'fa-triangle-exclamation', 'amber'],
+    ['Produtos zerados', stockNumber($rows === null ? null : $totais['zerado']), 'Produtos/empresas ativos sem saldo', 'fa-box-open', 'red'],
+    ['Aparelhos identificados', stockNumber($rows === null ? null : $totais['aparelhos']), 'Em estoque por IMEI ou série', 'fa-mobile-screen-button', 'green'],
+    ['Divergências de estoque', stockNumber($rows === null ? null : $totais['divergencias']), 'Registros que precisam de conferência', 'fa-circle-exclamation', 'red'],
+];
 ?>
 <!DOCTYPE html>
-<html lang="pt-br">
+<html lang="pt-BR">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Controle de Estoque</title>
+    <title>Gestão de Estoque — Centro de Custos TIC</title>
     <link rel="stylesheet" href="/centro_de_custos/assets/sistema.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
     <style>
-        /* ── DataTables theme ─────────────────────────────────── */
-        table.dataTable { width: 100% !important; border-collapse: collapse; font-size: 13.5px; }
-
-        table.dataTable thead th,
-        table.dataTable thead td {
-            padding: 11px 18px;
-            font-family: var(--font-mono); font-size: 10.5px; font-weight: 500;
-            letter-spacing: .1em; text-transform: uppercase;
-            color: var(--ink-4); background: var(--paper-2);
-            border-bottom: 1px solid var(--border-strong);
-            white-space: nowrap;
-        }
-
-        table.dataTable tbody td {
-            padding: 12px 18px;
-            border-bottom: 1px solid var(--border-subtle);
-            color: var(--ink-2); vertical-align: middle;
-        }
-
-        table.dataTable tbody tr:hover > td { background: var(--paper-2); }
-        table.dataTable tbody tr:last-child td { border-bottom: none; }
-
-        .dataTables_wrapper .dataTables_length,
-        .dataTables_wrapper .dataTables_filter {
-            font-family: var(--font-body); font-size: 13px;
-            color: var(--ink-3); margin-bottom: 14px;
-        }
-
-        .dataTables_wrapper .dataTables_filter input {
-            padding: 7px 11px; border: 1px solid var(--border-strong);
-            border-radius: var(--radius-sm); color: var(--ink);
-            font-family: var(--font-body); font-size: 13px;
-            outline: none; background: var(--paper); margin-left: 6px;
-        }
-        .dataTables_wrapper .dataTables_filter input:focus {
-            border-color: var(--accent); box-shadow: 0 0 0 3px rgba(50,104,228,.12);
-        }
-
-        .dataTables_wrapper .dataTables_length select {
-            padding: 6px 10px; border: 1px solid var(--border-strong);
-            border-radius: var(--radius-sm); background: var(--paper);
-            color: var(--ink); font-family: var(--font-body); font-size: 13px;
-            outline: none; margin: 0 4px;
-        }
-
-        .dataTables_wrapper .dataTables_info {
-            font-size: 12.5px; color: var(--ink-4); padding-top: 10px;
-        }
-
-        .dataTables_wrapper .dataTables_paginate { padding-top: 10px; text-align: right; }
-
-        .dataTables_wrapper .dataTables_paginate .paginate_button {
-            display: inline-flex; align-items: center; justify-content: center;
-            min-width: 32px; height: 32px; padding: 0 8px;
-            border-radius: var(--radius-sm); font-family: var(--font-mono); font-size: 12.5px;
-            background: var(--paper); border: 1px solid var(--border) !important;
-            color: var(--ink-3) !important; cursor: pointer; transition: all .13s; margin: 0 2px;
-        }
-        .dataTables_wrapper .dataTables_paginate .paginate_button:hover {
-            background: var(--paper-2) !important; color: var(--ink) !important;
-            border-color: var(--border-strong) !important;
-        }
-        .dataTables_wrapper .dataTables_paginate .paginate_button.current,
-        .dataTables_wrapper .dataTables_paginate .paginate_button.current:hover {
-            background: var(--accent) !important; border-color: var(--accent) !important;
-            color: #fff !important; font-weight: 500;
-        }
-        .dataTables_wrapper .dataTables_paginate .paginate_button.disabled,
-        .dataTables_wrapper .dataTables_paginate .paginate_button.disabled:hover {
-            opacity: .3; pointer-events: none;
-        }
+        .main { min-width:0; }
+        .st { padding:34px 38px 48px; width:100%; max-width:1800px; min-width:0; }
+        .st h1 { font-size:clamp(25px,3vw,33px); line-height:1.2; font-weight:650; letter-spacing:-.04em; }
+        .st h2 { font-size:16px; font-weight:650; letter-spacing:-.02em; }
+        .st-sub { color:var(--ink-3); font-size:13px; margin-top:5px; }
+        .st-header,.st-panel-head { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; }
+        .st-header { margin-bottom:22px; }
+        .st-panel-head { margin-bottom:12px; }
+        .st-panel,.st-kpi { min-width:0; border:1px solid var(--border); border-radius:var(--radius-lg); background:#fff; box-shadow:0 2px 8px rgba(15,14,13,.025); }
+        .st-panel { padding:18px; }
+        .st-filter { display:grid; grid-template-columns:repeat(5,minmax(110px,1fr)) auto; align-items:end; gap:10px; margin-bottom:20px; }
+        .st-field { min-width:0; }
+        .st-field label { display:block; font-weight:600; font-size:11px; margin-bottom:5px; color:var(--ink-2); }
+        .st-field select,.st-field input { display:block; height:39px; width:100%; min-width:0; border:1px solid var(--border-strong); border-radius:8px; padding:7px 10px; font:inherit; font-size:12px; background:#fff; color:var(--ink); }
+        .st-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+        .st-action { display:inline-flex; align-items:center; justify-content:center; gap:7px; min-height:36px; border-radius:8px; padding:7px 12px; border:1px solid var(--border-strong); background:#fff; font:inherit; font-size:12px; font-weight:600; cursor:pointer; text-decoration:none; color:var(--ink-2); white-space:nowrap; }
+        .st-action.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+        .st-action.primary:hover { background:var(--accent-h); }
+        .st-action:hover:not(.primary) { border-color:var(--accent-border); color:var(--accent); }
+        .st-action:disabled { opacity:.45; cursor:not-allowed; }
+        .st-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin-bottom:16px; }
+        .st-kpi { padding:16px 17px; display:flex; flex-direction:column; gap:7px; }
+        .st-kpi-top { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+        .st-kpi-label { font-size:12px; color:var(--ink-2); font-weight:600; }
+        .st-icon { width:33px; height:33px; flex:0 0 33px; display:grid; place-items:center; border-radius:9px; font-size:14px; background:var(--accent-soft); color:var(--accent); }
+        .st-icon.green { background:var(--success-bg); color:var(--success); }
+        .st-icon.amber { background:var(--warning-bg); color:var(--warning); }
+        .st-icon.red { background:var(--danger-bg); color:var(--danger); }
+        .st-value { font:500 clamp(20px,2vw,27px)/1.2 var(--font-mono); letter-spacing:-.045em; overflow-wrap:anywhere; }
+        .st-note { color:var(--ink-3); font-size:11px; line-height:1.45; }
+        .st-notice { padding:11px 13px; border-radius:9px; background:var(--warning-bg); border:1px solid var(--warning-border); color:var(--warning); font-size:12px; display:flex; align-items:flex-start; gap:8px; margin-bottom:15px; }
+        .st-notice i { margin-top:3px; }
+        .st-insights { display:grid; grid-template-columns:minmax(0,1.45fr) minmax(0,1fr); gap:12px; margin-bottom:18px; }
+        .st-bars { display:grid; gap:11px; }
+        .st-bar-label { display:flex; justify-content:space-between; align-items:baseline; gap:12px; font-size:12px; }
+        .st-bar-label strong { font:500 12px var(--font-mono); flex-shrink:0; }
+        .st-track { height:8px; margin-top:4px; border-radius:5px; background:var(--paper-2); overflow:hidden; }
+        .st-track > span { display:block; height:100%; border-radius:5px; background:var(--accent); }
+        .st-replenish { display:flex; flex-direction:column; gap:12px; }
+        .st-replenish-total { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+        .st-replenish-total > div { padding:13px; background:var(--paper); border:1px solid var(--border); border-radius:10px; }
+        .st-replenish-total strong { display:block; color:var(--ink); font:500 24px/1.2 var(--font-mono); margin-bottom:4px; }
+        .st-tabs { display:flex; gap:5px; flex-wrap:wrap; margin-bottom:14px; padding-bottom:10px; border-bottom:1px solid var(--border); }
+        .st-tab { padding:8px 13px; border-radius:8px; font-size:12px; font-weight:600; color:var(--ink-3); }
+        .st-tab.active { color:var(--accent); background:var(--accent-soft); }
+        .st-table-scroll { width:100%; overflow-x:auto; }
+        .st-table { width:100%; border-collapse:collapse; font-size:12px; text-align:left; }
+        .st-table th { text-align:left; padding:10px 9px; border-bottom:1px solid var(--border); background:var(--paper); color:var(--ink-3); font-weight:600; white-space:nowrap; }
+        .st-table td { padding:12px 9px; border-bottom:1px solid var(--border-subtle); vertical-align:middle; }
+        .st-table tbody tr:last-child td { border-bottom:0; }
+        .st-table tbody tr:hover { background:#f9fafc; }
+        .st-sort { display:inline-flex; gap:5px; align-items:center; color:inherit; }
+        .st-sort:hover { color:var(--accent); }
+        .st-sort i { font-size:10px; }
+        .st-table td.num,.st-table th.num { text-align:right; font-family:var(--font-mono); white-space:nowrap; }
+        .st-product { font-weight:550; min-width:155px; }
+        .st-status { display:inline-flex; align-items:center; font-size:10px; font-weight:600; padding:3px 7px; border-radius:5px; white-space:nowrap; }
+        .st-status.green { background:var(--success-bg); color:var(--success); }
+        .st-status.amber { background:var(--warning-bg); color:var(--warning); }
+        .st-status.red { background:var(--danger-bg); color:var(--danger); }
+        .st-status.gray { background:var(--paper-2); color:var(--ink-3); }
+        .st-problem { display:block; color:var(--warning); font-size:10.5px; margin-top:4px; max-width:200px; line-height:1.35; }
+        .st-link { color:var(--accent); font-size:12px; font-weight:600; }
+        .st-empty { text-align:center; padding:28px 8px; color:var(--ink-3); font-size:13px; }
+        .st-pagination { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:9px; border-top:1px solid var(--border); padding-top:12px; margin-top:9px; }
+        .st-pagination nav { display:flex; align-items:center; gap:9px; }
+        .st-page-size { display:flex; align-items:center; gap:6px; font-size:11px; color:var(--ink-3); }
+        .st-page-size select { border:1px solid var(--border-strong); border-radius:6px; padding:5px; font:inherit; color:var(--ink); background:#fff; }
+        .st :is(a,input,select,button):focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+        @media(max-width:1250px) { .st-filter { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+        @media(max-width:1000px) { .st { padding:25px 22px 40px; } .st-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .st-insights { grid-template-columns:1fr; } }
+        @media(max-width:768px) { .st { padding:72px 15px 32px; } .st-filter { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+        @media(max-width:440px) { .st-grid { gap:8px; } .st-kpi { padding:11px; } .st-kpi-label { font-size:11px; } .st-value { font-size:18px; } .st-panel { padding:12px; } .st-insights { gap:10px; } }
     </style>
 </head>
 <body>
-    <?php include(__DIR__ . '/../sidebar.php'); ?>
+<div class="mobile-bar">
+    <button type="button" class="hamburger" aria-label="Abrir menu" aria-controls="sidebar" aria-expanded="false" onclick="toggleSidebar()"><i class="fas fa-bars" aria-hidden="true"></i></button>
+    <span class="mobile-bar-title">Centro de Custos TIC</span><span></span>
+</div>
+<div class="overlay" id="overlay" onclick="toggleSidebar()"></div>
+<?php include(__DIR__ . '/../sidebar.php'); ?>
+<main class="main">
+<div class="st">
+    <header class="st-header">
+        <div><h1>Gestão de estoque</h1><p class="st-sub">Posição atual dos produtos, lotes e necessidades de reposição.</p></div>
+        <?php if ($is_superadmin): ?>
+            <a class="st-action" href="product_stock_history.php"><i class="fas fa-history" aria-hidden="true"></i> Histórico de alterações</a>
+        <?php endif ?>
+    </header>
 
-    <div class="main">
-        <header class="topbar">
-            <nav class="topbar-breadcrumb">
-                <a href="/centro_de_custos/dashboard/painel.php">Início</a>
-                <span>/</span>
-                <span class="current">Estoque</span>
-            </nav>
-            <div class="topbar-right">
-                <span class="topbar-username"><?= htmlspecialchars($primeiro_nome, ENT_QUOTES, 'UTF-8') ?></span>
-                <div class="topbar-avatar"><?= htmlspecialchars($iniciais, ENT_QUOTES, 'UTF-8') ?></div>
-            </div>
-        </header>
+    <?php foreach (['success' => 'check-circle', 'error' => 'exclamation-circle'] as $tipo => $icone): ?>
+        <?php if (isset($_SESSION[$tipo])): ?>
+            <div class="alert alert-<?= $tipo === 'error' ? 'danger' : 'success' ?>"><i class="fas fa-<?= $icone ?>" aria-hidden="true"></i> <?= stockH($_SESSION[$tipo]) ?></div>
+            <?php unset($_SESSION[$tipo]); ?>
+        <?php endif ?>
+    <?php endforeach ?>
+    <?php if ($errors): ?>
+        <div class="st-notice" role="status"><i class="fas fa-circle-info" aria-hidden="true"></i><span>Alguns dados não puderam ser carregados. Indicadores indisponíveis aparecem como —. Consulte os logs do servidor.</span></div>
+    <?php endif ?>
 
-        <div class="content">
-
-            <div class="page-header">
-                <div>
-                    <span class="page-eyebrow">Produtos</span>
-                    <h1 class="page-title"><strong>Dashboard</strong> de Estoque</h1>
-                </div>
-                <?php if ($is_superadmin): ?>
-                    <a href="product_stock_history.php" class="btn btn-secondary">
-                        <i class="fas fa-history"></i> Histórico de alterações
-                    </a>
-                <?php endif; ?>
-            </div>
-
-            <?php foreach (['success' => 'check-circle', 'error' => 'exclamation-circle'] as $tipo => $icone): ?>
-                <?php if (isset($_SESSION[$tipo])): ?>
-                    <div class="alert alert-<?= $tipo === 'error' ? 'danger' : 'success' ?>">
-                        <i class="fas fa-<?= $icone ?>"></i>
-                        <?= htmlspecialchars($_SESSION[$tipo], ENT_QUOTES, 'UTF-8') ?>
-                    </div>
-                    <?php unset($_SESSION[$tipo]); ?>
-                <?php endif; ?>
-            <?php endforeach; ?>
-
-            <!-- Resumos -->
-            <div class="stat-grid">
-                <div class="stat-card">
-                    <div class="stat-dot"></div>
-                    <div>
-                        <span class="stat-label">Total de Produtos</span>
-                        <span class="stat-value"><?= (int) $total_produtos ?></span>
-                    </div>
-                </div>
-                <div class="stat-card">
-                    <div class="stat-dot amber"></div>
-                    <div>
-                        <span class="stat-label">Estoque Baixo</span>
-                        <span class="stat-value"><?= (int) $estoque_baixo ?></span>
-                    </div>
-                </div>
-                <div class="stat-card">
-                    <div class="stat-dot green"></div>
-                    <div>
-                        <span class="stat-label">Total de Itens</span>
-                        <span class="stat-value"><?= (int) ($total_itens ?? 0) ?></span>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Gráfico -->
-            <div class="card" style="margin-bottom: 20px;">
-                <div class="card-header">
-                    <span class="card-header-title">
-                        <i class="fa fa-chart-bar"></i> Distribuição de Estoque
-                    </span>
-                </div>
-                <div class="card-body">
-                    <canvas id="graficoEstoque" style="max-height: 320px;"></canvas>
-                </div>
-            </div>
-
-            <!-- Tabela -->
-            <div class="card">
-                <div class="card-header">
-                    <span class="card-header-title">
-                        <i class="fa fa-boxes"></i> Estoque por Produto
-                    </span>
-                </div>
-                <div class="card-body">
-                    <table id="tabelaEstoque" style="width:100%">
-                        <thead>
-                            <tr>
-                                <th>ID</th>
-                                <th>Empresa</th>
-                                <th>Produto</th>
-                                <th>Quantidade</th>
-                                <th>Status</th>
-                                <?php if ($is_superadmin): ?>
-                                <th>Ações</th>
-                                <?php endif; ?>
-                            </tr>
-                        </thead>
-                    </table>
-                </div>
-            </div>
-
+    <form class="st-panel st-filter" method="get" action="product_stock.php">
+        <?php if ($view === 'reposicao'): ?><input type="hidden" name="view" value="reposicao"><?php endif ?>
+        <input type="hidden" name="limite" value="<?= $porPagina ?>">
+        <input type="hidden" name="ordem" value="<?= stockH($ordem) ?>">
+        <input type="hidden" name="direcao" value="<?= stockH($direcao) ?>">
+        <div class="st-field">
+            <label for="empresa">Empresa</label>
+            <select id="empresa" name="empresa">
+                <option value="">Todas as empresas</option>
+                <?php foreach ($empresas ?? [] as $e): ?>
+                    <option value="<?= (int) $e['id'] ?>" <?= (string) $e['id'] === $empresa ? 'selected' : '' ?>><?= stockH($e['nome'] . ((int) $e['ativo'] !== 1 ? ' (inativa)' : '')) ?></option>
+                <?php endforeach ?>
+            </select>
         </div>
+        <div class="st-field">
+            <label for="categoria">Categoria</label>
+            <select id="categoria" name="categoria">
+                <option value="">Todas as categorias</option>
+                <?php foreach ($categorias ?? [] as $c): ?>
+                    <option value="<?= (int) $c['id'] ?>" <?= (string) $c['id'] === $categoria ? 'selected' : '' ?>><?= stockH($c['nome']) ?></option>
+                <?php endforeach ?>
+                <option value="-1" <?= $categoria === '-1' ? 'selected' : '' ?>>Sem categoria</option>
+            </select>
+        </div>
+        <div class="st-field">
+            <label for="marca">Marca</label>
+            <select id="marca" name="marca">
+                <option value="">Todas as marcas</option>
+                <?php foreach ($marcas ?? [] as $m): ?>
+                    <option value="<?= stockH($m['marca']) ?>" <?= $m['marca'] === $marca ? 'selected' : '' ?>><?= stockH($m['marca']) ?></option>
+                <?php endforeach ?>
+            </select>
+        </div>
+        <div class="st-field">
+            <label for="busca">Pesquisar produto</label>
+            <input type="search" name="busca" id="busca" value="<?= stockH($busca) ?>" placeholder="Nome, marca ou modelo" maxlength="100">
+        </div>
+        <div class="st-field">
+            <label for="status">Situação</label>
+            <select id="status" name="status">
+                <?php foreach (['' => 'Todas', 'normal' => 'Normal', 'baixo' => 'Estoque baixo', 'zerado' => 'Zerado', 'divergente' => 'Com divergências', 'inativo' => 'Inativo'] as $s => $label): ?>
+                    <option value="<?= stockH($s) ?>" <?= $status === $s ? 'selected' : '' ?>><?= stockH($label) ?></option>
+                <?php endforeach ?>
+            </select>
+        </div>
+        <div class="st-actions">
+            <button type="submit" class="st-action primary"><i class="fas fa-filter" aria-hidden="true"></i> Filtrar</button>
+            <?php if ($empresa || $categoria || $marca || $busca || $status): ?><a class="st-link" href="<?= stockH(stockUrl([], ['view' => $filtros['view']])) ?>">Limpar</a><?php endif ?>
+        </div>
+    </form>
+
+    <section aria-label="Indicadores do estoque" class="st-grid">
+        <?php foreach ($cards as [$titulo, $valor, $observacao, $icone, $cor]): ?>
+            <article class="st-kpi">
+                <div class="st-kpi-top"><span class="st-kpi-label"><?= stockH($titulo) ?></span><span class="st-icon <?= stockH($cor) ?>"><i class="fas <?= stockH($icone) ?>" aria-hidden="true"></i></span></div>
+                <div class="st-value"><?= stockH($valor) ?></div><p class="st-note"><?= stockH($observacao) ?></p>
+            </article>
+        <?php endforeach ?>
+    </section>
+
+    <?php if ($rows !== null && ($totais['divergencias'] > 0 || $totais['sem_preco'] > 0)): ?>
+        <div class="st-notice"><i class="fas fa-triangle-exclamation" aria-hidden="true"></i><span>Conferência necessária: <?= stockNumber($totais['divergencias']) ?> combinações com divergências e <?= stockNumber($totais['sem_preco']) ?> unidades em lotes sem preço válido. O valor dos lotes pode estar incompleto e não representa o valor contábil do estoque.</span></div>
+    <?php endif ?>
+
+    <div class="st-insights">
+        <section class="st-panel" aria-labelledby="distribuicao-titulo">
+            <div class="st-panel-head"><h2 id="distribuicao-titulo">Distribuição do estoque por categoria</h2><span class="st-note">Até 6 maiores saldos</span></div>
+            <?php if ($distribuicao): ?>
+                <div class="st-bars">
+                    <?php foreach ($distribuicao as $cat => $q): ?>
+                        <div><div class="st-bar-label"><span><?= stockH($cat) ?></span><strong><?= stockNumber($q) ?> un.</strong></div>
+                            <div class="st-track" aria-hidden="true"><span style="width:<?= $maxDistribuicao > 0 ? number_format(max(0, min(100, 100 * $q / $maxDistribuicao)), 2, '.', '') : '0' ?>%"></span></div>
+                        </div>
+                    <?php endforeach ?>
+                </div>
+            <?php else: ?><p class="st-empty"><?= $rows === null ? 'Dados indisponíveis.' : 'Nenhum produto encontrado.' ?></p><?php endif ?>
+        </section>
+        <section class="st-panel st-replenish" aria-labelledby="reposicao-titulo">
+            <div class="st-panel-head"><h2 id="reposicao-titulo">Necessidade de reposição</h2><span class="st-note">Até o estoque mínimo</span></div>
+            <div class="st-replenish-total">
+                <div><strong><?= stockH(stockNumber($rows === null ? null : count($reposicao))) ?></strong><span class="st-note">Produtos/empresa</span></div>
+                <div><strong><?= stockH(stockNumber($rows === null ? null : $totais['repor'])) ?></strong><span class="st-note">Unidades a repor</span></div>
+            </div>
+            <p class="st-note">Sugestões somente para produtos e empresas ativos, com saldos de estoque e lotes consistentes.</p>
+            <?php if ($totais['repor_pendente'] > 0): ?><div class="st-notice"><i class="fas fa-circle-info" aria-hidden="true"></i><span><?= stockNumber($totais['repor_pendente']) ?> produto(s)/empresa abaixo do mínimo precisam de conferência antes da reposição.</span></div><?php endif ?>
+            <div class="st-actions">
+                <a class="st-action primary" href="<?= stockH(stockUrl($filtros, ['view' => 'reposicao', 'status' => '', 'ordem' => 'repor', 'direcao' => 'desc'])) ?>#tabela-estoque">Ver lista de reposição <i class="fas fa-arrow-right" aria-hidden="true"></i></a>
+            </div>
+        </section>
     </div>
 
-    <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
-    <script src="https://cdn.datatables.net/1.13.6/js/jquery.dataTables.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
-
-    <script>
-    $(document).ready(function () {
-        $('#tabelaEstoque').DataTable({
-            ajax: { url: '../api/estoque_list.php', dataSrc: 'data' },
-            columns: [
-                { data: 'id_estoque' },
-                { data: 'empresa' },
-                { data: 'produto' },
-                { data: 'quantidade' },
-                { data: 'status' },
-                <?php if ($is_superadmin): ?>
-                {
-                    data: 'id_estoque', orderable: false, searchable: false,
-                    render: id => '<a href="product_stock_edit.php?id=' + encodeURIComponent(id) + '" class="btn btn-secondary btn-sm" title="Editar quantidade e valor"><i class="fas fa-pen"></i> Editar</a>'
-                }
-                <?php endif; ?>
-            ],
-            language: { url: 'https://cdn.datatables.net/plug-ins/1.13.6/i18n/pt-BR.json' }
-        });
-    });
-
-    $.get('../api/estoque_alerta.php', function (data) {
-        if (data.total > 0) {
-            Swal.fire({
-                icon: 'warning',
-                title: 'Estoque baixo',
-                text: data.total + ' produto(s) com estoque crítico'
-            });
-        }
-    });
-
-    $.get('../api/estoque_grafico.php', function (data) {
-        const ctx = document.getElementById('graficoEstoque').getContext('2d');
-        new Chart(ctx, {
-            type: 'bar',
-            data: {
-                labels: data.labels,
-                datasets: [{
-                    label: 'Quantidade em estoque',
-                    data: data.valores,
-                    backgroundColor: '#3268e4'
-                }]
-            },
-            options: {
-                responsive: true,
-                plugins: { legend: { display: false } },
-                scales: { y: { beginAtZero: true } }
-            }
-        });
-    }, 'json');
-    </script>
+    <section class="st-panel" id="tabela-estoque" aria-labelledby="tabela-titulo">
+        <div class="st-panel-head">
+            <div><h2 id="tabela-titulo"><?= $view === 'reposicao' ? 'Lista de reposição' : 'Estoque por produto e empresa' ?></h2>
+                <p class="st-note"><?= $rows === null ? 'Dados indisponíveis' : stockNumber(count($dadosTabela)) . ' combinações encontradas' ?></p></div>
+            <?php if ($rows !== null): ?>
+                <a class="st-action" href="<?= stockH(stockUrl($filtros, ['export' => 'csv'])) ?>"><i class="fas fa-file-csv" aria-hidden="true"></i> Exportar CSV</a>
+            <?php endif ?>
+        </div>
+        <nav class="st-tabs" aria-label="Visualização do estoque">
+            <a class="st-tab <?= $view === 'estoque' ? 'active' : '' ?>" <?= $view === 'estoque' ? 'aria-current="page"' : '' ?> href="<?= stockH(stockUrl($filtros, ['view' => ''])) ?>#tabela-estoque">Estoque</a>
+            <a class="st-tab <?= $view === 'reposicao' ? 'active' : '' ?>" <?= $view === 'reposicao' ? 'aria-current="page"' : '' ?> href="<?= stockH(stockUrl($filtros, ['view' => 'reposicao', 'ordem' => $view === 'reposicao' ? $ordem : 'repor', 'direcao' => $view === 'reposicao' ? $direcao : 'desc'])) ?>#tabela-estoque">Reposição (<?= stockNumber($rows === null ? null : count($reposicao)) ?>)</a>
+        </nav>
+        <?php if ($paginaRows): ?>
+            <div class="st-table-scroll">
+                <table class="st-table">
+                    <thead><tr>
+                        <?= stockSortHeader('empresa', 'Empresa', $filtros, $ordem, $direcao) ?>
+                        <?= stockSortHeader('nome_exibicao', 'Produto', $filtros, $ordem, $direcao) ?>
+                        <?= stockSortHeader('categoria', 'Categoria', $filtros, $ordem, $direcao) ?>
+                        <?= stockSortHeader('quantidade', 'Qtd.', $filtros, $ordem, $direcao, true) ?>
+                        <?= stockSortHeader('minimo', 'Mín.', $filtros, $ordem, $direcao, true) ?>
+                        <?php if ($view === 'reposicao'): ?>
+                            <?= stockSortHeader('repor', 'Repor', $filtros, $ordem, $direcao, true) ?>
+                        <?php else: ?>
+                            <?= stockSortHeader('qtd_lotes', 'Saldo dos lotes', $filtros, $ordem, $direcao, true) ?>
+                            <?= stockSortHeader('valor_lotes', 'Valor dos lotes', $filtros, $ordem, $direcao, true) ?>
+                            <?= stockSortHeader('situacao', 'Situação', $filtros, $ordem, $direcao) ?>
+                            <?php if ($is_superadmin): ?><th scope="col">Ações</th><?php endif ?>
+                        <?php endif ?>
+                    </tr></thead>
+                    <tbody>
+                    <?php foreach ($paginaRows as $r): ?>
+                        <tr>
+                            <td><?= stockH($r['empresa']) ?></td>
+                            <td class="st-product"><?= stockH($r['nome_exibicao']) ?>
+                                <?php if ((int) $r['registros_estoque'] === 1): ?><br><span class="st-note">Estoque #<?= (int) $r['id_estoque'] ?></span><?php endif ?>
+                                <?php if ((int) $r['aparelhos'] > 0): ?><br><span class="st-note"><?= stockNumber($r['aparelhos']) ?> aparelho(s) identificado(s)</span><?php endif ?>
+                            </td>
+                            <td><?= stockH($r['categoria']) ?></td>
+                            <td class="num"><?= stockNumber($r['quantidade']) ?></td>
+                            <td class="num"><?= stockNumber($r['minimo']) ?></td>
+                            <?php if ($view === 'reposicao'): ?>
+                                <td class="num"><strong><?= stockNumber($r['repor']) ?></strong></td>
+                            <?php else: ?>
+                                <td class="num"><?= stockNumber($r['qtd_lotes']) ?></td>
+                                <td class="num"><?= stockH(stockMoney($r['valor_lotes'])) ?><?php if ((int) $r['sem_preco'] > 0): ?><br><span class="st-note">Parcial</span><?php endif ?></td>
+                                <td>
+                                    <span class="st-status <?= stockH($labels[$r['situacao']][1]) ?>"><?= stockH($labels[$r['situacao']][0]) ?></span>
+                                    <?php if ($r['divergente']): ?><span class="st-problem" title="<?= stockH(implode(' | ', $r['problemas'])) ?>"><?= stockH(implode(' · ', $r['problemas'])) ?></span><?php endif ?>
+                                </td>
+                                <?php if ($is_superadmin): ?>
+                                    <td><?php if ((int) $r['registros_estoque'] === 1 && $r['produto_valido'] !== null && $r['empresa_ativa'] !== null): ?>
+                                        <a class="st-action" href="product_stock_edit.php?id=<?= (int) $r['id_estoque'] ?>"><i class="fas fa-pen" aria-hidden="true"></i> Editar</a>
+                                    <?php else: ?><span class="st-note">Conferir registro</span><?php endif ?></td>
+                                <?php endif ?>
+                            <?php endif ?>
+                        </tr>
+                    <?php endforeach ?>
+                    </tbody>
+                </table>
+            </div>
+            <div class="st-pagination">
+                <span class="st-note">Exibindo <?= stockNumber(($pagina - 1) * $porPagina + 1) ?>–<?= stockNumber(min($pagina * $porPagina, count($dadosTabela))) ?> de <?= stockNumber(count($dadosTabela)) ?></span>
+                <form class="st-page-size" action="product_stock.php#tabela-estoque" method="get">
+                    <?php foreach ($filtros as $key => $val): if ($key === 'limite' || $val === '') continue; ?>
+                        <input type="hidden" name="<?= stockH($key) ?>" value="<?= stockH($val) ?>">
+                    <?php endforeach ?>
+                    <label for="limite">Por página</label>
+                    <select name="limite" id="limite" onchange="this.form.submit()">
+                        <?php foreach ([10, 20, 50, 100] as $limite): ?><option value="<?= $limite ?>" <?= $porPagina === $limite ? 'selected' : '' ?>><?= $limite ?></option><?php endforeach ?>
+                    </select>
+                    <noscript><button type="submit" class="st-action">Aplicar</button></noscript>
+                </form>
+                <nav aria-label="Paginação">
+                    <?php if ($pagina > 1): ?><a class="st-action" href="<?= stockH(stockUrl($filtros, ['pagina' => $pagina - 1])) ?>#tabela-estoque">Anterior</a><?php else: ?><button class="st-action" disabled>Anterior</button><?php endif ?>
+                    <span class="st-note">Página <?= $pagina ?> de <?= $paginas ?></span>
+                    <?php if ($pagina < $paginas): ?><a class="st-action" href="<?= stockH(stockUrl($filtros, ['pagina' => $pagina + 1])) ?>#tabela-estoque">Próxima</a><?php else: ?><button class="st-action" disabled>Próxima</button><?php endif ?>
+                </nav>
+            </div>
+        <?php else: ?>
+            <div class="st-empty"><?= $rows === null ? 'Não foi possível consultar o estoque.' : ($view === 'reposicao' ? 'Nenhuma reposição sugerida com os filtros atuais.' : 'Nenhum produto encontrado com os filtros atuais.') ?></div>
+        <?php endif ?>
+    </section>
+</div>
+</main>
+<script>
+function toggleSidebar() {
+    const aberto = document.getElementById('sidebar').classList.toggle('open');
+    document.getElementById('overlay').classList.toggle('open', aberto);
+    document.querySelector('.hamburger').setAttribute('aria-expanded', String(aberto));
+}
+document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && document.getElementById('sidebar').classList.contains('open')) toggleSidebar();
+});
+</script>
 </body>
 </html>
