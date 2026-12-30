@@ -1,5 +1,5 @@
 <?php
-session_start();
+require_once(__DIR__ . '/../protect/protect.php');
 include(__DIR__ . '/../config/config.php');
 
 $nome = $_SESSION['usuario_nome'] ?? 'Usuário';
@@ -215,7 +215,7 @@ $responsaveis = $mysqli->query("SELECT DISTINCT responsavel FROM manutencao_celu
                                     <td><?= htmlspecialchars($row['tipo_custo']) ?></td>
                                     <td>
                                         <?php if (!empty($row['nota_fiscal'])): ?>
-                                            <a href="<?= htmlspecialchars($row['nota_fiscal']) ?>" target="_blank" class="btn btn-sm btn-secondary">
+                                            <a href="../nota_fiscal.php?arquivo=<?= urlencode(basename($row['nota_fiscal'])) ?>" target="_blank" class="btn btn-sm btn-secondary">
                                                 <i class="fas fa-file-invoice"></i> Ver
                                             </a>
                                         <?php else: ?>

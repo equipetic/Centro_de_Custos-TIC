@@ -1,5 +1,5 @@
 <?php
-session_start();
+require_once(__DIR__ . '/../protect/protect.php');
 require(__DIR__ . '/../config/config.php');
 
 // Iniciais do nome do usuário para o avatar
@@ -58,11 +58,11 @@ $primeiro_nome = $partes[0];
                 <h3 class="mb-4 text-center">📦 Entrada de Produto</h3>
 
                 <?php if (!empty($_SESSION['success'])): ?>
-                    <div class="alert alert-success"><?= $_SESSION['success']; unset($_SESSION['success']); ?></div>
+                    <div class="alert alert-success"><?= htmlspecialchars($_SESSION['success'], ENT_QUOTES, 'UTF-8'); unset($_SESSION['success']); ?></div>
                 <?php endif; ?>
 
                 <?php if (!empty($_SESSION['error'])): ?>
-                    <div class="alert alert-danger"><?= $_SESSION['error']; unset($_SESSION['error']); ?></div>
+                    <div class="alert alert-danger"><?= htmlspecialchars($_SESSION['error'], ENT_QUOTES, 'UTF-8'); unset($_SESSION['error']); ?></div>
                 <?php endif; ?>
 
                 <form method="POST" action="product_entry_handler.php" enctype="multipart/form-data">
@@ -78,6 +78,15 @@ $primeiro_nome = $partes[0];
                         <label class="form-label">Produto</label>
                         <select name="id_produto" id="produto" class="form-select" required></select>
                     </div>
+
+                    <!-- IMEI / nº de série (só para produtos com esse controle) -->
+                    <div class="mb-3" id="grupoSeries" hidden>
+                        <label class="form-label" for="series">IMEI / nº de série de cada aparelho</label>
+                        <textarea name="series" id="series" class="form-control" rows="5" style="font-family:monospace"
+                                  placeholder="Um por linha"><?= htmlspecialchars($_SESSION['entrada_series'] ?? '', ENT_QUOTES, 'UTF-8') ?></textarea>
+                        <div class="form-text"><span id="contagemSeries">0</span> informado(s). Informe um por aparelho: a quantidade é preenchida sozinha.</div>
+                    </div>
+                    <?php unset($_SESSION['entrada_series']); ?>
 
                     <!-- Fornecedor -->
                     <div class="mb-3">
@@ -139,18 +148,29 @@ $primeiro_nome = $partes[0];
                             <div class="modal-content">
                                 <div class="modal-header">
                                     <h5 class="modal-title">Confirmar Entrada</h5>
-                                    <button class="btn-close" data-bs-dismiss="modal"></button>
+                                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
                                 </div>
                                 <div class="modal-body">
                                     <p><b>Empresa:</b> <span id="m_empresa"></span></p>
                                     <p><b>Produto:</b> <span id="m_produto"></span></p>
                                     <p><b>Fornecedor:</b> <span id="m_fornecedor"></span></p>
                                     <p><b>Quantidade:</b> <span id="m_quantidade"></span></p>
+                                    <p id="m_series_linha" hidden><b>IMEI / série:</b> <span id="m_series"></span></p>
+                                    <p><b>Valor Unitário:</b> <span id="m_unitario"></span></p>
                                     <p><b>Valor Total:</b> <span id="m_total"></span></p>
+                                    <div class="alert alert-warning mb-0" id="avisoValor" hidden><div>
+                                        <b><i class="fa fa-triangle-exclamation"></i> Confira o valor</b>
+                                        <div id="avisoValorTexto"></div>
+                                        <div id="avisoValorCompras" class="small mt-1"></div>
+                                        <div class="form-check mt-2">
+                                            <input type="checkbox" class="form-check-input" name="confirmar_valor" value="1" id="confirmar_valor">
+                                            <label class="form-check-label" for="confirmar_valor">Conferi com a nota: o valor está certo</label>
+                                        </div>
+                                    </div></div>
                                 </div>
                                 <div class="modal-footer">
-                                    <button class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
-                                    <button type="submit" class="btn btn-success">Confirmar</button>
+                                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+                                    <button type="submit" class="btn btn-success" id="confirmarEntrada">Confirmar</button>
                                 </div>
                             </div>
                         </div>
@@ -180,7 +200,7 @@ function initSelect(selector, url, placeholder) {
             delay: 300,
             data: params => ({ search: params.term }),
             processResults: data => ({
-                results: data.map(item => ({ id: item.id, text: item.nome }))
+                results: data.map(item => ({ id: item.id, text: item.nome, serie: item.controla_serie === 1 }))
             })
         }
     });
@@ -190,23 +210,90 @@ initSelect('#empresa', 'ajax/buscar_empresas.php', 'Buscar empresa');
 initSelect('#produto', 'ajax/buscar_produtos.php', 'Buscar produto');
 initSelect('#fornecedor', 'ajax/buscar_fornecedores.php', 'Buscar fornecedor');
 
+// Produtos com controle de IMEI: um IMEI por aparelho, e a quantidade acompanha a lista
+let controlaSerie = false;
+const listaSeries = () => $('#series').val().split(/[\r\n,;]+/).map(s => s.trim()).filter(Boolean);
+
+function atualizarSeries() {
+    if (!controlaSerie) return;
+    const n = listaSeries().length;
+    $('#contagemSeries').text(n);
+    $('#quantidade').val(n || '').trigger('input');
+}
+
+function mostrarSeries(controla) {
+    controlaSerie = controla;
+    $('#grupoSeries').prop('hidden', !controla);
+    $('#series').prop('disabled', !controla);
+    $('#quantidade').prop('readonly', controla);
+    atualizarSeries();
+}
+mostrarSeries(false);
+
+$('#produto').on('select2:select', e => mostrarSeries(!!e.params.data.serie));
+$('#produto').on('select2:clear', () => mostrarSeries(false));
+$('#series').on('input', atualizarSeries);
+
+// Aceita "1.898,95", "1898,95", "1898.95" e "1.898" (mesma regra de lerMoeda, em produto_funcoes.php)
+const numero = s => {
+    s = s.replace(/[^0-9.,]/g, '');
+    if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+    else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
+    return Math.round((parseFloat(s) || 0) * 100) / 100;
+};
+const reais = v => 'R$ ' + v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+// Valor muito diferente das últimas compras: exige confirmação antes de gravar
+function mostrarAvisoValor(texto, compras) {
+    $('#avisoValor').prop('hidden', !texto);
+    $('#confirmar_valor').prop('checked', false);
+    $('#avisoValorTexto').text(texto || '');
+    $('#avisoValorCompras').text(compras.length ? 'Últimas compras: ' + compras.map(c => reais(c.valor) + (c.data ? ' em ' + c.data : '')).join('; ') : '');
+    $('#confirmarEntrada').prop('disabled', !!texto);
+}
+$('#confirmar_valor').on('change', function () { $('#confirmarEntrada').prop('disabled', !this.checked); });
+
 $('#quantidade, #valor_unitario, #frete').on('input', function () {
     const q = parseFloat($('#quantidade').val()) || 0;
-    const v = parseFloat($('#valor_unitario').val().replace(',', '.')) || 0;
-    const f = parseFloat($('#frete').val().replace(',', '.')) || 0;
+    const v = numero($('#valor_unitario').val());
+    const f = numero($('#frete').val());
     $('#valor_total').val(((q * v) + f).toFixed(2).replace('.', ','));
 });
 
-$('#abrirModalEntrada').on('click', function () {
+$('#abrirModalEntrada').on('click', async function () {
     if (!$('#empresa').val() || !$('#produto').val() || !$('#fornecedor').val()) {
         alert('Preencha empresa, produto e fornecedor.');
         return;
     }
+    if (!(parseInt($('#quantidade').val(), 10) > 0) || !(numero($('#valor_unitario').val()) > 0)) {
+        if (!controlaSerie || numero($('#valor_unitario').val()) <= 0) { alert('Preencha a quantidade e o valor unitário.'); return; }
+    }
+    if (controlaSerie) {
+        const series = listaSeries();
+        if (!series.length) { alert('Informe o IMEI / nº de série de cada aparelho.'); return; }
+        const repetida = series.find((s, i) => series.indexOf(s) !== i);
+        if (repetida) { alert('IMEI / nº de série repetido: ' + repetida); return; }
+    }
+    $('#m_series_linha').prop('hidden', !controlaSerie);
+    $('#m_series').text(controlaSerie ? listaSeries().join(', ') : '');
     $('#m_empresa').text($('#empresa option:selected').text());
     $('#m_produto').text($('#produto option:selected').text());
     $('#m_fornecedor').text($('#fornecedor option:selected').text());
     $('#m_quantidade').text($('#quantidade').val());
-    $('#m_total').text($('#valor_total').val());
+    $('#m_unitario').text(reais(numero($('#valor_unitario').val())));
+    $('#m_total').text(reais(numero($('#valor_total').val())));
+
+    this.disabled = true;
+    try {
+        const r = await fetch('ajax/conferir_valor.php?' + new URLSearchParams({ id_produto: $('#produto').val(), valor: $('#valor_unitario').val() }));
+        if (!r.ok) throw new Error(r.status);
+        const c = await r.json();
+        mostrarAvisoValor(c.aviso, c.compras);
+    } catch (e) {
+        mostrarAvisoValor('Não foi possível comparar com as compras anteriores.', []);
+    } finally {
+        this.disabled = false;
+    }
     new bootstrap.Modal(document.getElementById('entradaModal')).show();
 });
 </script>

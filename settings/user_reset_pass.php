@@ -9,7 +9,7 @@ if (!isset($_GET['token'])) {
 $token = $_GET['token'];
 
 // Verifica se o token é válido
-$stmt = $mysqli->prepare("SELECT id FROM usuarios WHERE reset_token = ? AND reset_expiracao > NOW()");
+$stmt = $mysqli->prepare("SELECT id FROM usuarios WHERE reset_token = ? AND reset_expiracao > NOW() AND ativo = 1");
 $stmt->bind_param("s", $token);
 $stmt->execute();
 $result = $stmt->get_result();
@@ -29,7 +29,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     $stmt->execute();
     $stmt->close();
 
-    echo "<script>alert('Senha redefinida com sucesso!'); window.location.href='index.php';</script>";
+    echo "<script>alert('Senha redefinida com sucesso!'); window.location.href='/centro_de_custos/index.php';</script>";
 }
 ?>
 

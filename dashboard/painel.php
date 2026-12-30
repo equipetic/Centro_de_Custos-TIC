@@ -237,7 +237,9 @@ $primeiro_nome = $partes[0];
     <a href="/centro_de_custos/product/product_menu.php"><i class="fas fa-box"></i> Produtos</a>
     <a href="/centro_de_custos/settings/supplier_menu.php"><i class="fas fa-truck"></i> Fornecedores</a>
     <a href="/centro_de_custos/settings/enterprise_menu.php"><i class="fas fa-building"></i> Empresas</a>
+    <?php if (($_SESSION['nivel_acesso'] ?? '') === 'SUPERADMIN'): ?>
     <a href="/centro_de_custos/settings/user_menu.php"><i class="fas fa-users"></i> Usuários</a>
+    <?php endif; ?>
   </div>
 
   <div class="sidebar-section">
@@ -295,12 +297,14 @@ $primeiro_nome = $partes[0];
       <div class="module-link">Acessar <i class="fas fa-arrow-right"></i></div>
     </a>
 
+    <?php if (($_SESSION['nivel_acesso'] ?? '') === 'SUPERADMIN'): ?>
     <a href="/centro_de_custos/settings/user_menu.php" class="module-card">
       <div class="module-icon-wrap"><i class="fas fa-users"></i></div>
       <div class="module-title">Usuários</div>
       <div class="module-desc">Gerencie permissões e contas de acesso ao sistema.</div>
       <div class="module-link">Acessar <i class="fas fa-arrow-right"></i></div>
     </a>
+    <?php endif; ?>
 
     <a href="/centro_de_custos/settings/enterprise_menu.php" class="module-card">
       <div class="module-icon-wrap"><i class="fas fa-building"></i></div>

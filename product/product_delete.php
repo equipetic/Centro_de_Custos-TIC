@@ -1,4 +1,5 @@
 <?php
+require_once(__DIR__ . '/../protect/protect.php');
 include(__DIR__ . '/../config/config.php');
 
 // Iniciais do nome do usuário para o avatar

@@ -1,5 +1,7 @@
 <?php
+require_once(__DIR__ . '/../protect/protect.php');
 include(__DIR__ . '/../config/config.php');
+require_once(__DIR__ . '/transferencia.php');
 
 // Iniciais do nome do usuário para o avatar
 $nome = $_SESSION['usuario_nome'] ?? 'Usuário';
@@ -11,7 +13,7 @@ $data_inicio = isset($_GET['data_inicio']) ? $_GET['data_inicio'] : '';
 $data_fim    = isset($_GET['data_fim'])    ? $_GET['data_fim']    : '';
 
 $registros_por_pagina = 10;
-$pagina_atual = isset($_GET['pagina']) ? (int)$_GET['pagina'] : 1;
+$pagina_atual = isset($_GET['pagina']) ? max(1, (int)$_GET['pagina']) : 1;
 $offset = ($pagina_atual - 1) * $registros_por_pagina;
 
 $sql = "SELECT e.id_empresa, emp.nome AS empresa, p.nome AS produto, f.nome AS fornecedor,
@@ -22,21 +24,28 @@ $sql = "SELECT e.id_empresa, emp.nome AS empresa, p.nome AS produto, f.nome AS f
         JOIN fornecedores f ON e.id_fornecedor = f.id
         WHERE 1=1";
 
+$params = [];
 if (!empty($data_inicio) && !empty($data_fim)) {
-    $sql .= " AND e.data_entrada BETWEEN '$data_inicio' AND '$data_fim'";
+    $sql .= " AND e.data_entrada BETWEEN ? AND ?";
+    $params = [$data_inicio, $data_fim];
 }
 
 $sql .= " ORDER BY e.data_entrada DESC";
 $sql .= " LIMIT $registros_por_pagina OFFSET $offset";
 
-$result = $mysqli->query($sql);
-if (!$result) die("Erro na consulta: " . $mysqli->error);
+$stmt = $mysqli->prepare($sql);
+if ($params) $stmt->bind_param('ss', ...$params);
+$stmt->execute();
+$result = $stmt->get_result();
 
 $sql_total = "SELECT COUNT(*) AS total FROM entrada_produto e WHERE 1=1";
 if (!empty($data_inicio) && !empty($data_fim)) {
-    $sql_total .= " AND e.data_entrada BETWEEN '$data_inicio' AND '$data_fim'";
+    $sql_total .= " AND e.data_entrada BETWEEN ? AND ?";
 }
-$result_total    = $mysqli->query($sql_total);
+$stmt = $mysqli->prepare($sql_total);
+if ($params) $stmt->bind_param('ss', ...$params);
+$stmt->execute();
+$result_total    = $stmt->get_result();
 $total_registros = $result_total->fetch_assoc()['total'];
 $total_paginas   = ceil($total_registros / $registros_por_pagina);
 ?>
@@ -319,9 +328,9 @@ $total_paginas   = ceil($total_registros / $registros_por_pagina);
             <td class="td-mono td-right"><?php echo number_format($row['quantidade'], 0, ',', '.'); ?></td>
             <td class="td-mono td-right">R$&nbsp;<?php echo number_format($row['valor_unitario'], 2, ',', '.'); ?></td>
             <td class="td-mono td-right">R$&nbsp;<?php echo number_format($row['frete'], 2, ',', '.'); ?></td>
-            <td class="td-total">R$&nbsp;<?php echo number_format($row['valor_total'], 2, ',', '.'); ?></td>
+            <td class="td-total"><?php if (entradaEhTransferencia($row['observacao'])): ?><span class="badge badge-accent" title="Não é uma compra: o valor já consta na entrada da empresa de origem">Transferência</span><?php else: ?>R$&nbsp;<?php echo number_format($row['valor_total'], 2, ',', '.'); ?><?php endif; ?></td>
             <td class="td-mono"><?php echo date('d/m/Y', strtotime($row['data_entrada'])); ?></td>
-            <td><span class="nf-tag"><?php echo htmlspecialchars($row['nf']); ?></span></td>
+            <td><?php $arq_nf = basename(str_replace('\\', '/', (string) $row['nf'])); ?><?php if ($arq_nf !== '' && is_file(__DIR__ . '/../uploads/' . $arq_nf)): ?><a href="../nota_fiscal.php?arquivo=<?php echo urlencode($arq_nf); ?>" target="_blank" class="nf-tag">Ver NF</a><?php else: ?><span class="nf-tag"><?php echo htmlspecialchars((string) $row['nf']); ?></span><?php endif; ?></td>
             <td>
               <?php if (!empty($row['observacao'])): ?>
                 <?php echo nl2br(htmlspecialchars($row['observacao'])); ?>

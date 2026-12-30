@@ -1,15 +1,17 @@
 <?php
+include(__DIR__ . '/../protect/protect.php');
 include(__DIR__ . '/../config/config.php');
+require_once(__DIR__ . '/produto_funcoes.php');
+garantirEstruturaProdutos($mysqli);
 
 $nome = $_SESSION['usuario_nome'] ?? 'Usuário';
 $partes = explode(' ', trim($nome));
 $iniciais = strtoupper(substr($partes[0], 0, 1) . (isset($partes[1]) ? substr($partes[1], 0, 1) : ''));
 $primeiro_nome = $partes[0];
-
-$ESTOQUE_MINIMO = 3;
+$is_superadmin = ($_SESSION['nivel_acesso'] ?? '') === 'SUPERADMIN';
 
 $total_produtos = $mysqli->query("SELECT COUNT(*) as total FROM estoque")->fetch_assoc()['total'];
-$estoque_baixo  = $mysqli->query("SELECT COUNT(*) as total FROM estoque WHERE quantidade < $ESTOQUE_MINIMO")->fetch_assoc()['total'];
+$estoque_baixo  = $mysqli->query("SELECT COUNT(*) as total FROM estoque e JOIN produtos p ON p.id = e.id_produto WHERE e.quantidade < COALESCE(p.estoque_minimo, " . ESTOQUE_MINIMO_PADRAO . ")")->fetch_assoc()['total'];
 $total_itens    = $mysqli->query("SELECT SUM(quantidade) as total FROM estoque")->fetch_assoc()['total'];
 ?>
 <!DOCTYPE html>
@@ -117,7 +119,22 @@ $total_itens    = $mysqli->query("SELECT SUM(quantidade) as total FROM estoque")
                     <span class="page-eyebrow">Produtos</span>
                     <h1 class="page-title"><strong>Dashboard</strong> de Estoque</h1>
                 </div>
+                <?php if ($is_superadmin): ?>
+                    <a href="product_stock_history.php" class="btn btn-secondary">
+                        <i class="fas fa-history"></i> Histórico de alterações
+                    </a>
+                <?php endif; ?>
             </div>
+
+            <?php foreach (['success' => 'check-circle', 'error' => 'exclamation-circle'] as $tipo => $icone): ?>
+                <?php if (isset($_SESSION[$tipo])): ?>
+                    <div class="alert alert-<?= $tipo === 'error' ? 'danger' : 'success' ?>">
+                        <i class="fas fa-<?= $icone ?>"></i>
+                        <?= htmlspecialchars($_SESSION[$tipo], ENT_QUOTES, 'UTF-8') ?>
+                    </div>
+                    <?php unset($_SESSION[$tipo]); ?>
+                <?php endif; ?>
+            <?php endforeach; ?>
 
             <!-- Resumos -->
             <div class="stat-grid">
@@ -172,6 +189,9 @@ $total_itens    = $mysqli->query("SELECT SUM(quantidade) as total FROM estoque")
                                 <th>Produto</th>
                                 <th>Quantidade</th>
                                 <th>Status</th>
+                                <?php if ($is_superadmin): ?>
+                                <th>Ações</th>
+                                <?php endif; ?>
                             </tr>
                         </thead>
                     </table>
@@ -195,7 +215,13 @@ $total_itens    = $mysqli->query("SELECT SUM(quantidade) as total FROM estoque")
                 { data: 'empresa' },
                 { data: 'produto' },
                 { data: 'quantidade' },
-                { data: 'status' }
+                { data: 'status' },
+                <?php if ($is_superadmin): ?>
+                {
+                    data: 'id_estoque', orderable: false, searchable: false,
+                    render: id => '<a href="product_stock_edit.php?id=' + encodeURIComponent(id) + '" class="btn btn-secondary btn-sm" title="Editar quantidade e valor"><i class="fas fa-pen"></i> Editar</a>'
+                }
+                <?php endif; ?>
             ],
             language: { url: 'https://cdn.datatables.net/plug-ins/1.13.6/i18n/pt-BR.json' }
         });

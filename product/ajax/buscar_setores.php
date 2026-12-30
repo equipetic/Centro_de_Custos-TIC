@@ -1,4 +1,5 @@
 <?php
+require_once(__DIR__ . '/../../protect/require_login_api.php');
 require(__DIR__ . '/../../config/config.php');
 $search = $_GET['search'] ?? '';
 $stmt = $mysqli->prepare("SELECT id, nome FROM setores WHERE nome LIKE ? ORDER BY nome LIMIT 20");

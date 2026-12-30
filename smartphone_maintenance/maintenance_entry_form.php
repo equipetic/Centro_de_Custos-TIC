@@ -1,5 +1,5 @@
 <?php
-session_start();
+require_once(__DIR__ . '/../protect/protect.php');
 include(__DIR__ . '/../config/config.php');
 
 // Validação básica do ID

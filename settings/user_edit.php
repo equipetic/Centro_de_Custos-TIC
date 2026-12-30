@@ -1,5 +1,5 @@
 <?php
-session_start();
+require_once(__DIR__ . '/../protect/require_superadmin.php');
 include(__DIR__ . '/../config/config.php');
 
 $nome_usuario = $_SESSION['usuario_nome'] ?? 'Usuário';

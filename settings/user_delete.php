@@ -1,4 +1,5 @@
 <?php 
+require_once(__DIR__ . '/../protect/require_superadmin.php');
 include(__DIR__ . '/../config/config.php');
 
 // Verifica se o ID foi passado na URL

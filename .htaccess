@@ -1,0 +1,10 @@
+# Bloqueia o acesso direto pela rede a arquivos que não são páginas do sistema.
+# As notas fiscais continuam disponíveis, com login, por nota_fiscal.php.
+Options -Indexes
+
+RedirectMatch 404 (?i)/(\.git|git~\d+)(/|$)
+RedirectMatch 404 (?i)/centro_de_custos/(.*/)?(uploads|config|migrations|vendor|backup)(/|$)
+
+<FilesMatch "(?i)(^\.|\.(sql|gz|md|json|lock|bat|ps1|log|ini|cnf)$)">
+    Require all denied
+</FilesMatch>

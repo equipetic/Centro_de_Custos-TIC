@@ -47,7 +47,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$bloqueado) {
         if (!filter_var($email, FILTER_VALIDATE_EMAIL) || empty($senha)) {
             $erro_login = 'Preencha todos os campos corretamente.';
         } else {
-            $sql  = "SELECT id, nome, senha, nivel_acesso, precisa_trocar_senha FROM usuarios WHERE email = ? LIMIT 1";
+            $sql  = "SELECT id, nome, senha, nivel_acesso, precisa_trocar_senha FROM usuarios WHERE email = ? AND ativo = 1 LIMIT 1";
             $stmt = $mysqli->prepare($sql);
             $stmt->bind_param('s', $email);
             $stmt->execute();

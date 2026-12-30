@@ -1,6 +1,8 @@
 <?php
-session_start();
+require_once(__DIR__ . '/../protect/protect.php');
 include(__DIR__ . '/../config/config.php');
+require_once(__DIR__ . '/produto_funcoes.php');
+garantirEstruturaProdutos($mysqli);
 
 $nome = $_SESSION['usuario_nome'] ?? 'Usuário';
 $partes = explode(' ', trim($nome));
@@ -8,7 +10,9 @@ $iniciais = strtoupper(substr($partes[0], 0, 1) . (isset($partes[1]) ? substr($p
 $primeiro_nome = $partes[0];
 
 $query_empresas = $mysqli->query("SELECT id, nome FROM empresas");
-$query_produtos = $mysqli->query("SELECT id, nome FROM produtos ORDER BY nome ASC");
+$query_produtos = $mysqli->query("SELECT id, nome, marca, modelo FROM produtos p
+                                    WHERE ativo = 1 OR EXISTS (SELECT 1 FROM estoque e WHERE e.id_produto = p.id AND e.quantidade > 0)
+                                    ORDER BY nome ASC");
 $query_setores  = $mysqli->query("SELECT id, nome FROM setores");
 $query_cidades  = $mysqli->query("SELECT id, nome FROM cidades");
 $query_estados  = $mysqli->query("SELECT id, nome FROM estados");
@@ -54,6 +58,10 @@ $tipos_custo    = ['MANUTENCAO' => 'Manutenção', 'INVESTIMENTO' => 'Investimen
         #lotes_container input[type="number"]:focus {
             border-color: var(--accent); box-shadow: 0 0 0 3px rgba(50,104,228,.12);
         }
+
+        .aparelhos-titulo { font-size: 12px; color: var(--ink-3); margin-bottom: 6px; }
+        .aparelhos-lista { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 4px 12px; max-height: 220px; overflow-y: auto; }
+        .aparelhos-lista label { display: flex; gap: 6px; align-items: center; font-family: var(--font-mono); font-size: 12px; cursor: pointer; }
 
         .modal-table { width: 100%; border-collapse: collapse; font-size: 13.5px; margin-top: 14px; }
         .modal-table td { padding: 7px 0; border-bottom: 1px solid var(--border-subtle); vertical-align: top; }
@@ -154,7 +162,7 @@ $tipos_custo    = ['MANUTENCAO' => 'Manutenção', 'INVESTIMENTO' => 'Investimen
                             <select class="form-control" name="id_produto" required>
                                 <option value="">Selecione o produto</option>
                                 <?php while ($produto = $query_produtos->fetch_assoc()): ?>
-                                    <option value="<?= $produto['id'] ?>"><?= htmlspecialchars($produto['nome']) ?></option>
+                                    <option value="<?= $produto['id'] ?>"><?= h(rotuloProduto($produto)) ?></option>
                                 <?php endwhile; ?>
                             </select>
                         </div>
@@ -255,6 +263,7 @@ $tipos_custo    = ['MANUTENCAO' => 'Manutenção', 'INVESTIMENTO' => 'Investimen
                 <tr><td>Empresa de Origem</td><td id="modal_empresa_origem"></td></tr>
                 <tr><td>Empresa de Destino</td><td id="modal_empresa_destino"></td></tr>
                 <tr><td>Produto</td><td id="modal_produto"></td></tr>
+                <tr id="modal_linha_series" class="hidden"><td>IMEI / Série</td><td id="modal_series"></td></tr>
                 <tr><td>Setor</td><td id="modal_setor"></td></tr>
                 <tr><td>Responsável</td><td id="modal_responsavel"></td></tr>
                 <tr><td>Quantidade</td><td id="modal_quantidade"></td></tr>
@@ -353,6 +362,9 @@ $tipos_custo    = ['MANUTENCAO' => 'Manutenção', 'INVESTIMENTO' => 'Investimen
                 !document.getElementById('empresa_destino_container').classList.contains('hidden')
                     ? getText('select[name="id_empresa_destino"]') : 'N/A';
             document.getElementById('modal_produto').textContent    = getText('select[name="id_produto"]');
+            const series = [...document.querySelectorAll('.aparelhos-lista input:checked')].map(c => c.parentElement.textContent.trim());
+            document.getElementById('modal_linha_series').classList.toggle('hidden', !series.length);
+            document.getElementById('modal_series').textContent    = series.join(', ');
             document.getElementById('modal_setor').textContent      = getText('select[name="id_setor"]');
             document.getElementById('modal_responsavel').textContent = getVal('input[name="responsavel"]');
             document.getElementById('modal_quantidade').textContent  = getVal('input[name="quantidade"]');
@@ -393,7 +405,10 @@ $tipos_custo    = ['MANUTENCAO' => 'Manutenção', 'INVESTIMENTO' => 'Investimen
                 body: `id_produto=${encodeURIComponent(produtoId)}&id_empresa_origem=${encodeURIComponent(empresaId)}`
             })
             .then(r => r.text())
-            .then(html => { document.getElementById('lotes_container').innerHTML = html; })
+            .then(html => {
+                document.getElementById('lotes_container').innerHTML = html;
+                document.getElementById('quantidade').value = '';
+            })
             .catch(() => {
                 document.getElementById('lotes_container').innerHTML =
                     '<p style="color:var(--danger);font-size:13px;">Erro ao buscar lotes.</p>';
@@ -405,6 +420,15 @@ $tipos_custo    = ['MANUTENCAO' => 'Manutenção', 'INVESTIMENTO' => 'Investimen
 
         // Recalcula quantidade pelos lotes
         document.getElementById('lotes_container').addEventListener('input', function (e) {
+            // Marcar um IMEI ajusta a quantidade do lote
+            if (e.target.matches('.aparelhos-lista input')) {
+                const lote = e.target.dataset.lote;
+                const qtd  = document.querySelector(`input[name="lotes[${lote}]"]`);
+                const n    = document.querySelectorAll(`.aparelhos-lista input[data-lote="${lote}"]:checked`).length;
+                qtd.value  = qtd.readOnly ? n : Math.min(Math.max(parseInt(qtd.value) || 0, n), n + Number(qtd.dataset.semSerie));
+                qtd.dispatchEvent(new Event('input', { bubbles: true }));
+                return;
+            }
             if (e.target.matches('input[name^="lotes"]')) {
                 let total = 0;
                 document.querySelectorAll('input[name^="lotes"]').forEach(inp => {

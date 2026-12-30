@@ -1,11 +1,18 @@
 <?php
-session_start();
+require_once(__DIR__ . '/../protect/require_superadmin.php');
 include(__DIR__ . '/../config/config.php');
 
 $nome = $_SESSION['usuario_nome'] ?? 'Usuário';
 $partes = explode(' ', trim($nome));
 $iniciais = strtoupper(substr($partes[0], 0, 1) . (isset($partes[1]) ? substr($partes[1], 0, 1) : ''));
 $primeiro_nome = $partes[0];
+$is_superadmin = ($_SESSION['nivel_acesso'] ?? '') === 'SUPERADMIN';
+
+if (empty($_SESSION['csrf_token'])) {
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+}
+
+$niveis_labels = ['ADMIN' => 'Admin', 'USUARIO' => 'Usuário', 'SUPERADMIN' => 'Superadmin'];
 
 define('LIMITE_USUARIOS', 10);
 $pagina = isset($_GET['pagina']) ? max(1, (int)$_GET['pagina']) : 1;
@@ -100,7 +107,7 @@ try {
                                         <td class="td-id"><?= $row['id'] ?></td>
                                         <td class="td-name"><?= htmlspecialchars($row['nome']) ?></td>
                                         <td><?= htmlspecialchars($row['email']) ?></td>
-                                        <td class="td-level"><?= $row['nivel_acesso'] ?></td>
+                                        <td class="td-level"><?= htmlspecialchars($niveis_labels[$row['nivel_acesso']] ?? $row['nivel_acesso']) ?></td>
                                         <td>
                                             <?php if ($row['ativo']): ?>
                                                 <span class="badge badge-success">Sim</span>
@@ -109,11 +116,20 @@ try {
                                             <?php endif; ?>
                                         </td>
                                         <td class="td-date"><?= htmlspecialchars($row['criado_em']) ?></td>
-                                        <td class="td-actions" style="width:210px;">
+                                        <td class="td-actions" style="width:280px;">
                                             <div class="td-actions-wrap">
                                                 <a href="user_edit.php?id=<?= $row['id'] ?>" class="btn btn-sm btn-warning">Editar</a>
+                                                <?php if ($is_superadmin): ?>
+                                                    <a href="user_level_edit.php?id=<?= $row['id'] ?>" class="btn btn-sm btn-primary" title="Alterar nível de acesso">Nível</a>
+                                                <?php endif; ?>
                                                 <a href="user_delete.php?id=<?= $row['id'] ?>" class="btn btn-sm btn-danger" onclick="return confirm('Tem certeza que deseja desativar?')">Desativar</a>
-                                                <a href="user_reset.php?id=<?= $row['id'] ?>" class="btn btn-sm btn-secondary" onclick="return confirm('Tem certeza que deseja resetar a senha?')">Resetar</a>
+                                                <?php if ($is_superadmin): ?>
+                                                    <form method="POST" action="user_reset.php" style="display:inline" onsubmit="return confirm('Tem certeza que deseja resetar a senha?')">
+                                                        <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
+                                                        <input type="hidden" name="id" value="<?= (int) $row['id'] ?>">
+                                                        <button type="submit" class="btn btn-sm btn-secondary">Resetar</button>
+                                                    </form>
+                                                <?php endif; ?>
                                             </div>
                                         </td>
                                     </tr>

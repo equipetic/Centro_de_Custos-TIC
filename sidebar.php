@@ -32,6 +32,7 @@ $iniciais ??= strtoupper(substr($partes[0], 0, 1) . (isset($partes[1]) ? substr(
     <div class="dropdown-container">
       <a href="/centro_de_custos/product/product_stock.php">Estoque</a>
       <a href="/centro_de_custos/product/product_menu.php">Produto</a>
+      <a href="/centro_de_custos/product/product_devices.php">Aparelhos / IMEI</a>
       <a href="/centro_de_custos/product/product_entry.php">Entrada</a>
       <a href="/centro_de_custos/product/product_departure.php">Saída</a>
       <a href="/centro_de_custos/product/product_rel_entry.php">Rel. Entradas</a>
@@ -60,9 +61,11 @@ $iniciais ??= strtoupper(substr($partes[0], 0, 1) . (isset($partes[1]) ? substr(
     <a href="/centro_de_custos/settings/supplier_menu.php">
       <i class="fas fa-truck"></i> Fornecedores
     </a>
+    <?php if (($_SESSION['nivel_acesso'] ?? '') === 'SUPERADMIN'): ?>
     <a href="/centro_de_custos/settings/user_menu.php">
       <i class="fas fa-users"></i> Usuários
     </a>
+    <?php endif; ?>
   </div>
 
   <!-- Configurações -->

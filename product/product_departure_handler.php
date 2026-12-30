@@ -1,11 +1,15 @@
 <?php
-session_start();
+require_once(__DIR__ . '/../protect/protect.php');
 include(__DIR__ . '/../config/config.php');
+require_once(__DIR__ . '/produto_funcoes.php');
+garantirEstruturaProdutos($mysqli);
 
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     // Dados do formulário
     $id_empresa_origem   = $_POST['id_empresa_origem'];
-    $id_empresa_destino  = $_POST['id_empresa_destino'] ?? null;
+    // O campo destino pode vir preenchido mesmo com "Não" marcado; só vale se houver transferência
+    $transferencia       = ($_POST['transferencia_estoque'] ?? '') === '1';
+    $id_empresa_destino  = $transferencia ? ($_POST['id_empresa_destino'] ?? null) : null;
     $id_produto          = $_POST['id_produto'];
     $id_setor            = $_POST['id_setor'];
     $responsavel         = $_POST['responsavel'];
@@ -17,6 +21,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     $id_estado           = $_POST['id_estado'];
     $observacao          = $_POST['observacao'];
     $lotesSelecionados   = $_POST['lotes'] ?? [];
+    $aparelhosPorLote    = is_array($_POST['aparelhos'] ?? null) ? $_POST['aparelhos'] : [];
     $id_empresa_saida    = $id_empresa_destino ?: $id_empresa_origem;
 
     // Validação de campos obrigatórios
@@ -26,6 +31,12 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         empty($id_cidade) || empty($id_estado)
     ) {
         $_SESSION['error'] = 'Todos os campos obrigatórios devem ser preenchidos!';
+        header("Location: product_departure.php");
+        exit();
+    }
+
+    if ($transferencia && (empty($id_empresa_destino) || $id_empresa_destino == $id_empresa_origem)) {
+        $_SESSION['error'] = 'Para transferir, selecione uma empresa de destino diferente da origem.';
         header("Location: product_departure.php");
         exit();
     }
@@ -66,22 +77,34 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 
         foreach ($lotesSelecionados as $id_lote => $qtd_retirada) {
             $qtd_retirada = (float) str_replace(',', '.', $qtd_retirada);
-            if ($qtd_retirada <= 0) continue;
+            $aparelhos = array_values(array_unique(array_map('intval', (array) ($aparelhosPorLote[$id_lote] ?? []))));
+            if ($qtd_retirada <= 0) {
+                if ($aparelhos) throw new Exception("Há IMEIs marcados no lote ID $id_lote, mas a quantidade está zerada.");
+                continue;
+            }
 
             // Consulta o lote
-            $stmt = $mysqli->prepare("SELECT quantidade, valor_unitario 
+            $stmt = $mysqli->prepare("SELECT quantidade, valor_unitario, id_fornecedor, nf 
                                       FROM entrada_produto 
-                                      WHERE id_entrada = ? AND id_empresa = ? AND id_produto = ?");
+                                      WHERE id_entrada = ? AND id_empresa = ? AND id_produto = ? FOR UPDATE");
             $stmt->bind_param('iii', $id_lote, $id_empresa_origem, $id_produto);
             $stmt->execute();
             $stmt->store_result();
             if ($stmt->num_rows === 0) throw new Exception("Lote ID $id_lote inválido!");
-            $stmt->bind_result($qtd_disponivel, $preco_unitario);
+            $stmt->bind_result($qtd_disponivel, $preco_unitario, $id_fornecedor_lote, $nf_lote);
             $stmt->fetch();
             $stmt->close();
 
             if ($qtd_disponivel < $qtd_retirada) {
                 throw new Exception("Quantidade solicitada maior que disponível no lote ID $id_lote!");
+            }
+
+            // Aparelhos (IMEI / nº de série) marcados: precisam estar em estoque neste lote
+            if (array_diff($aparelhos, array_keys(aparelhosNoLote($mysqli, (int) $id_lote, true)))) {
+                throw new Exception("Um dos aparelhos marcados não está mais em estoque no lote ID $id_lote. Selecione novamente.");
+            }
+            if (count($aparelhos) > $qtd_retirada) {
+                throw new Exception("Há mais IMEIs marcados do que a quantidade a retirar no lote ID $id_lote.");
             }
 
             // Atualiza o lote
@@ -121,8 +144,45 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             );
 
             $stmt_saida->execute();
+            $id_saida_nova = $mysqli->insert_id;
             $stmt_saida->close();
 
+            $id_lote_destino = null;
+
+            // Transferência: cria no destino um lote equivalente, para o produto poder sair de lá depois.
+            // A observação identifica o lote e é usada em product_departure_edit.php.
+            if ($id_empresa_destino) {
+                $obs_lote   = "Transferência - saída #$id_saida_nova";
+                $total_lote = round($qtd_retirada * (float) $preco_unitario, 2);
+                $stmt_lote = $mysqli->prepare("INSERT INTO entrada_produto
+                    (id_empresa, id_produto, id_fornecedor, quantidade, valor_unitario, frete, valor_total, data_entrada, nf, observacao)
+                    VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?)");
+                $stmt_lote->bind_param(
+                    'iiidsdsss',
+                    $id_empresa_destino, $id_produto, $id_fornecedor_lote, $qtd_retirada,
+                    $preco_unitario, $total_lote, $data_saida, $nf_lote, $obs_lote
+                );
+                $stmt_lote->execute();
+                $id_lote_destino = $mysqli->insert_id;
+                $stmt_lote->close();
+            }
+
+            // Transferido continua em estoque, no lote do destino; os demais ficam como saída
+            foreach ($aparelhos as $id_aparelho) {
+                $stmt_ap = $mysqli->prepare("INSERT INTO saida_aparelhos (id_saida, id_aparelho) VALUES (?, ?)");
+                $stmt_ap->bind_param('ii', $id_saida_nova, $id_aparelho);
+                $stmt_ap->execute();
+
+                if ($id_lote_destino) {
+                    $stmt_ap = $mysqli->prepare("UPDATE produto_aparelhos SET id_lote = ? WHERE id = ?");
+                    $stmt_ap->bind_param('ii', $id_lote_destino, $id_aparelho);
+                } else {
+                    $stmt_ap = $mysqli->prepare("UPDATE produto_aparelhos SET situacao = 'SAIDA' WHERE id = ?");
+                    $stmt_ap->bind_param('i', $id_aparelho);
+                }
+                $stmt_ap->execute();
+            }
+            conferirAparelhosDoLote($mysqli, (int) $id_lote);
 
             $totalRetirar += $qtd_retirada;
         }
@@ -132,7 +192,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         }
 
         // Atualiza o estoque total
-        $stmt = $mysqli->prepare("SELECT quantidade FROM estoque WHERE id_empresa = ? AND id_produto = ?");
+        $stmt = $mysqli->prepare("SELECT quantidade FROM estoque WHERE id_empresa = ? AND id_produto = ? FOR UPDATE");
         $stmt->bind_param('ii', $id_empresa_origem, $id_produto);
         $stmt->execute();
         $stmt->store_result();
@@ -154,6 +214,23 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 
         // Registra transferência (se aplicável)
         if ($id_empresa_destino) {
+            // Soma no estoque da empresa de destino
+            $stmt_dest = $mysqli->prepare("SELECT id_estoque FROM estoque WHERE id_empresa = ? AND id_produto = ? LIMIT 1 FOR UPDATE");
+            $stmt_dest->bind_param('ii', $id_empresa_destino, $id_produto);
+            $stmt_dest->execute();
+            $estoque_dest = $stmt_dest->get_result()->fetch_assoc();
+            $stmt_dest->close();
+
+            if ($estoque_dest) {
+                $stmt_dest = $mysqli->prepare("UPDATE estoque SET quantidade = quantidade + ? WHERE id_estoque = ?");
+                $stmt_dest->bind_param('di', $totalRetirar, $estoque_dest['id_estoque']);
+            } else {
+                $stmt_dest = $mysqli->prepare("INSERT INTO estoque (id_empresa, id_produto, quantidade) VALUES (?, ?, ?)");
+                $stmt_dest->bind_param('iid', $id_empresa_destino, $id_produto, $totalRetirar);
+            }
+            $stmt_dest->execute();
+            $stmt_dest->close();
+
             $stmt_transfer = $mysqli->prepare("INSERT INTO transferencia_estoque 
                 (id_produto, id_empresa_origem, id_empresa_destino, quantidade, data_transferencia, observacao) 
                 VALUES (?, ?, ?, ?, NOW(), ?)");

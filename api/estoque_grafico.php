@@ -2,6 +2,7 @@
 
 header('Content-Type: application/json');
 
+include('../protect/require_login_api.php');
 include('../config/config.php');
 
 $sql="

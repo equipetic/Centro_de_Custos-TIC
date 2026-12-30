@@ -1,6 +1,8 @@
 <?php
-session_start();
+require_once(__DIR__ . '/../protect/protect.php');
 require(__DIR__ . '/../config/config.php');
+require_once(__DIR__ . '/produto_funcoes.php');
+garantirEstruturaProdutos($mysqli);
 
 mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
 
@@ -13,7 +15,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
    FUNÇÕES AUXILIARES
 ========================== */
 function moedaParaFloat($valor): float {
-    return (float) str_replace(',', '.', preg_replace('/[^0-9,]/', '', $valor));
+    return lerMoeda($valor);
 }
 
 /* ==========================
@@ -44,6 +46,40 @@ if (
 $valor_calculado = ($quantidade * $valor_unitario) + $frete;
 if (abs($valor_calculado - $valor_total) > 0.01) {
     $_SESSION['error'] = 'Valor total inconsistente.';
+    header("Location: product_entry.php");
+    exit;
+}
+
+/* ==========================
+   VALOR MUITO DIFERENTE DO HABITUAL
+========================== */
+if (empty($_POST['confirmar_valor'])) {
+    $conferencia = conferirValorCompra($mysqli, $id_produto, $valor_unitario);
+    if ($conferencia['aviso'] !== null) {
+        $_SESSION['error'] = 'Entrada não registrada. ' . $conferencia['aviso'] . ' Confira a nota e, se estiver certo, confirme o valor na tela de confirmação.';
+        $_SESSION['entrada_series'] = (string) ($_POST['series'] ?? '');
+        header("Location: product_entry.php");
+        exit;
+    }
+}
+
+/* ==========================
+   IMEI / Nº DE SÉRIE
+========================== */
+$series = [];
+try {
+    $stmt = $mysqli->prepare("SELECT controla_serie FROM produtos WHERE id = ?");
+    $stmt->bind_param('i', $id_produto);
+    $stmt->execute();
+    if (!empty($stmt->get_result()->fetch_assoc()['controla_serie'])) {
+        $series = lerSeries((string) ($_POST['series'] ?? ''));
+        if (count($series) !== $quantidade) {
+            throw new Exception('Informe um IMEI / nº de série para cada aparelho: ' . count($series) . " informado(s) para quantidade $quantidade.");
+        }
+    }
+} catch (Exception $e) {
+    $_SESSION['error'] = $e->getMessage();
+    $_SESSION['entrada_series'] = (string) ($_POST['series'] ?? '');
     header("Location: product_entry.php");
     exit;
 }
@@ -109,6 +145,7 @@ try {
         $observacao
     );
     $stmt->execute();
+    registrarAparelhos($mysqli, $id_produto, $mysqli->insert_id, $series);
 
     /* Estoque */
     $stmt = $mysqli->prepare("
@@ -140,6 +177,7 @@ try {
 } catch (Throwable $e) {
     $mysqli->rollback();
     $_SESSION['error'] = 'Erro ao registrar entrada: ' . $e->getMessage();
+    if ($series) $_SESSION['entrada_series'] = implode("\n", $series);
     header("Location: product_entry.php");
     exit;
 }

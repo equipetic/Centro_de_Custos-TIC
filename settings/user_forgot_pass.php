@@ -10,7 +10,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     $email = trim($_POST['email']);
 
     // Verificar se o e-mail existe no banco
-    $stmt = $mysqli->prepare("SELECT id FROM usuarios WHERE email = ?");
+    $stmt = $mysqli->prepare("SELECT id FROM usuarios WHERE email = ? AND ativo = 1");
     $stmt->bind_param("s", $email);
     $stmt->execute();
     $result = $stmt->get_result();
@@ -29,7 +29,12 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         $stmt->close();
 
         // Link para redefinição de senha
-        $reset_link = "http://10.16.5.53/centro_de_custos/settings/user_reset_pass.php?token=$token";
+        // Usa o IP do próprio servidor, para o link continuar certo se o sistema mudar de máquina
+        $ip_servidor = $_SERVER['SERVER_ADDR'] ?? '';
+        if ($ip_servidor === '' || $ip_servidor === '::1' || strpos($ip_servidor, '127.') === 0) {
+            $ip_servidor = gethostbyname(gethostname());
+        }
+        $reset_link = "http://$ip_servidor/centro_de_custos/settings/user_reset_pass.php?token=$token";
 
         // Configuração do PHPMailer
         $mail = new PHPMailer(true);

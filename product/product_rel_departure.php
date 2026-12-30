@@ -1,17 +1,69 @@
 <?php
+if (session_status() === PHP_SESSION_NONE) {
+    session_start();
+}
+require_once(__DIR__ . '/../protect/protect.php');
 include(__DIR__ . '/../config/config.php');
+require_once(__DIR__ . '/transferencia.php');
+require_once(__DIR__ . '/produto_funcoes.php');
+garantirEstruturaProdutos($mysqli);
+$mysqli->query("SET SESSION group_concat_max_len = 100000");
 
 $nome = $_SESSION['usuario_nome'] ?? 'Usuário';
 $partes = explode(' ', trim($nome));
 $iniciais = strtoupper(substr($partes[0], 0, 1) . (isset($partes[1]) ? substr($partes[1], 0, 1) : ''));
 $primeiro_nome = $partes[0];
+$is_superadmin = ($_SESSION['nivel_acesso'] ?? '') === 'SUPERADMIN';
 
-$data_inicio = isset($_GET['data_inicio']) ? $_GET['data_inicio'] : '';
-$data_fim    = isset($_GET['data_fim'])    ? $_GET['data_fim']    : '';
+$data_inicio   = isset($_GET['data_inicio']) ? $_GET['data_inicio'] : '';
+$data_fim      = isset($_GET['data_fim'])    ? $_GET['data_fim']    : '';
+$f_empresa     = trim($_GET['empresa']     ?? '');
+$f_produto     = trim($_GET['produto']     ?? '');
+$f_tipo_custo  = trim($_GET['tipo_custo']  ?? '');
+$f_setor       = trim($_GET['setor']       ?? '');
+$f_responsavel = trim($_GET['responsavel'] ?? '');
 
+// Tamanho de página inicial exibido pelo DataTables (o próprio DataTables pagina
+// no navegador; todos os registros que baterem com o filtro são carregados abaixo).
 $registros_por_pagina = 10;
-$pagina_atual = isset($_GET['pagina']) ? (int)$_GET['pagina'] : 1;
-$offset = ($pagina_atual - 1) * $registros_por_pagina;
+
+// Cláusula WHERE (com os respectivos parâmetros) compartilhada pelas 3 consultas
+// abaixo, para que os filtros da tela realmente valham para todas elas.
+$where_sql = " WHERE 1=1";
+$params    = [];
+$types     = "";
+
+if (!empty($data_inicio) && !empty($data_fim)) {
+    $where_sql .= " AND s.data_saida BETWEEN ? AND ?";
+    $params[]   = $data_inicio;
+    $params[]   = $data_fim;
+    $types     .= "ss";
+}
+if ($f_empresa !== '') {
+    $where_sql .= " AND emp.nome LIKE ?";
+    $params[]   = "%{$f_empresa}%";
+    $types     .= "s";
+}
+if ($f_produto !== '') {
+    $where_sql .= " AND p.nome LIKE ?";
+    $params[]   = "%{$f_produto}%";
+    $types     .= "s";
+}
+if ($f_tipo_custo !== '') {
+    $where_sql .= " AND s.tipo_custo = ?";
+    $params[]   = $f_tipo_custo;
+    $types     .= "s";
+}
+if ($f_setor !== '') {
+    $where_sql .= " AND setr.nome LIKE ?";
+    $params[]   = "%{$f_setor}%";
+    $types     .= "s";
+}
+if ($f_responsavel !== '') {
+    $where_sql .= " AND s.responsavel LIKE ?";
+    $params[]   = "%{$f_responsavel}%";
+    $types     .= "s";
+}
 
 $sql = "SELECT s.id_saida,
             emp.nome AS empresa,
@@ -25,29 +77,19 @@ $sql = "SELECT s.id_saida,
             s.numero_ticket,
             c.nome AS cidade,
             e.nome AS estado,
-            s.observacao
+            s.observacao,
+            (SELECT GROUP_CONCAT(a.numero_serie ORDER BY a.numero_serie SEPARATOR ', ')
+                FROM saida_aparelhos sa JOIN produto_aparelhos a ON a.id = sa.id_aparelho
+                WHERE sa.id_saida = s.id_saida) AS series,
+            " . SQL_SAIDA_TRANSFERENCIA . " AS transferencia
         FROM saida_produto s
         JOIN empresas emp  ON s.id_empresa = emp.id
         JOIN produtos p    ON s.id_produto = p.id
         JOIN setores setr  ON s.id_setor   = setr.id
         JOIN cidades c     ON s.id_cidade  = c.id
-        JOIN estados e     ON s.id_estado  = e.id
-        WHERE 1=1";
-
-$params = [];
-$types  = "";
-
-if (!empty($data_inicio) && !empty($data_fim)) {
-    $sql   .= " AND s.data_saida BETWEEN ? AND ?";
-    $params[] = $data_inicio;
-    $params[] = $data_fim;
-    $types   .= "ss";
-}
-
-$sql   .= " ORDER BY s.data_saida DESC, s.id_saida ASC LIMIT ? OFFSET ?";
-$params[] = $registros_por_pagina;
-$params[] = $offset;
-$types   .= "ii";
+        JOIN estados e     ON s.id_estado  = e.id"
+        . $where_sql .
+        " ORDER BY s.data_saida DESC, s.id_saida ASC";
 
 $stmt = $mysqli->prepare($sql);
 if ($stmt === false) die("Erro na preparação da consulta: " . $mysqli->error);
@@ -55,35 +97,31 @@ if (!empty($params)) $stmt->bind_param($types, ...$params);
 $stmt->execute();
 $result = $stmt->get_result();
 
-$sql_total    = "SELECT COUNT(*) AS total FROM saida_produto s WHERE 1=1";
-$params_total = [];
-$types_total  = "";
-if (!empty($data_inicio) && !empty($data_fim)) {
-    $sql_total     .= " AND s.data_saida BETWEEN ? AND ?";
-    $params_total[] = $data_inicio;
-    $params_total[] = $data_fim;
-    $types_total   .= "ss";
-}
+$sql_total = "SELECT COUNT(*) AS total
+              FROM saida_produto s
+              JOIN empresas emp  ON s.id_empresa = emp.id
+              JOIN produtos p    ON s.id_produto = p.id
+              JOIN setores setr  ON s.id_setor   = setr.id"
+              . $where_sql;
 $stmt_total = $mysqli->prepare($sql_total);
 if ($stmt_total === false) die("Erro na preparação da consulta de contagem: " . $mysqli->error);
-if (!empty($params_total)) $stmt_total->bind_param($types_total, ...$params_total);
+if (!empty($params)) $stmt_total->bind_param($types, ...$params);
 $stmt_total->execute();
 $total_registros = $stmt_total->get_result()->fetch_assoc()['total'];
-$total_paginas   = max(1, ceil($total_registros / $registros_por_pagina));
 
 $sql_total_mes = "SELECT DATE_FORMAT(s.data_saida, '%Y-%m') AS mes,
-                         SUM(s.quantidade * s.valor_unitario) AS total_mes
-                  FROM saida_produto s WHERE 1=1";
-if (!empty($data_inicio) && !empty($data_fim)) {
-    $sql_total_mes .= " AND s.data_saida BETWEEN ? AND ?";
-}
-$sql_total_mes .= " GROUP BY DATE_FORMAT(s.data_saida, '%Y-%m') ORDER BY mes DESC";
+                         COALESCE(SUM(CASE WHEN " . SQL_SAIDA_TRANSFERENCIA . " THEN 0
+                                           ELSE s.quantidade * s.valor_unitario END), 0) AS total_mes
+                  FROM saida_produto s
+                  JOIN empresas emp  ON s.id_empresa = emp.id
+                  JOIN produtos p    ON s.id_produto = p.id
+                  JOIN setores setr  ON s.id_setor   = setr.id"
+                  . $where_sql .
+                  " GROUP BY DATE_FORMAT(s.data_saida, '%Y-%m') ORDER BY mes DESC";
 
 $stmt_total_mes = $mysqli->prepare($sql_total_mes);
 if ($stmt_total_mes === false) die("Erro na preparação da consulta de total por mês: " . $mysqli->error);
-if (!empty($data_inicio) && !empty($data_fim)) {
-    $stmt_total_mes->bind_param("ss", $data_inicio, $data_fim);
-}
+if (!empty($params)) $stmt_total_mes->bind_param($types, ...$params);
 $stmt_total_mes->execute();
 $result_total_mes = $stmt_total_mes->get_result();
 ?>
@@ -291,6 +329,22 @@ $result_total_mes = $stmt_total_mes->get_result();
                 </div>
             </div>
 
+            <?php if (isset($_SESSION['success'])): ?>
+                <div class="alert alert-success">
+                    <i class="fas fa-check-circle"></i>
+                    <?= htmlspecialchars($_SESSION['success'], ENT_QUOTES, 'UTF-8') ?>
+                </div>
+                <?php unset($_SESSION['success']); ?>
+            <?php endif; ?>
+
+            <?php if (isset($_SESSION['error'])): ?>
+                <div class="alert alert-danger">
+                    <i class="fas fa-exclamation-circle"></i>
+                    <?= htmlspecialchars($_SESSION['error'], ENT_QUOTES, 'UTF-8') ?>
+                </div>
+                <?php unset($_SESSION['error']); ?>
+            <?php endif; ?>
+
             <!-- Filtros ativos -->
             <?php if (!empty($data_inicio) || !empty($data_fim) || !empty($_GET['empresa']) || !empty($_GET['produto']) || !empty($_GET['setor']) || !empty($_GET['responsavel'])): ?>
             <div class="active-filters">
@@ -398,6 +452,7 @@ $result_total_mes = $stmt_total_mes->get_result();
                                     <th>Cidade</th>
                                     <th>Estado</th>
                                     <th>Observação</th>
+                                    <th class="no-sort">Ações</th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -406,17 +461,27 @@ $result_total_mes = $stmt_total_mes->get_result();
                                 while ($row = $result->fetch_assoc()): ?>
                                     <tr>
                                         <td><?= htmlspecialchars($row['empresa']) ?></td>
-                                        <td><?= htmlspecialchars($row['produto']) ?></td>
+                                        <td><?= htmlspecialchars($row['produto']) ?><?php if ($row['series'] !== null): ?><br><span class="td-mono" style="color:var(--ink-4)"><?= h($row['series']) ?></span><?php endif; ?></td>
                                         <td class="td-mono" data-order="<?= $row['valor_unitario'] ?>">R$&nbsp;<?= number_format($row['valor_unitario'], 2, ',', '.') ?></td>
                                         <td><?= htmlspecialchars($row['setor']) ?></td>
                                         <td><?= htmlspecialchars($row['responsavel']) ?></td>
                                         <td class="td-mono td-right" data-order="<?= $row['quantidade'] ?>"><?= number_format($row['quantidade'], 0, ',', '.') ?></td>
-                                        <td class="td-mono"><?= htmlspecialchars($row['tipo_custo']) ?></td>
+                                        <td class="td-mono"><?= htmlspecialchars($row['tipo_custo']) ?><?php if ($row['transferencia']): ?><br><span class="badge badge-accent" title="Não entra no total: o custo conta quando o produto sair do estoque da empresa de destino">Transferência</span><?php endif; ?></td>
                                         <td class="td-mono" data-order="<?= strtotime($row['data_saida']) ?>"><?= date('d/m/Y', strtotime($row['data_saida'])) ?></td>
                                         <td class="td-mono"><?= htmlspecialchars($row['numero_ticket']) ?></td>
                                         <td><?= htmlspecialchars($row['cidade']) ?></td>
                                         <td><?= htmlspecialchars($row['estado']) ?></td>
                                         <td><?= nl2br(htmlspecialchars($row['observacao'])) ?></td>
+                                        <td>
+                                            <?php if ($is_superadmin): ?>
+                                                <a href="product_departure_edit.php?id=<?= (int)$row['id_saida'] ?>"
+                                                   class="btn btn-secondary btn-sm" title="Alterar esta saída">
+                                                    <i class="fas fa-pen"></i> Alterar
+                                                </a>
+                                            <?php else: ?>
+                                                <span style="color:var(--ink-4);font-size:12px;">—</span>
+                                            <?php endif; ?>
+                                        </td>
                                     </tr>
                                 <?php endwhile; ?>
                             </tbody>
@@ -433,6 +498,7 @@ $result_total_mes = $stmt_total_mes->get_result();
                     </span>
                 </div>
                 <div class="card-body">
+                    <p style="margin:0 0 14px;font-size:12px;color:var(--ink-4);">Transferências entre empresas não entram no total. O custo conta quando o produto sai do estoque da empresa de destino.</p>
                     <div class="chart-section">
                         <div class="chart-wrap">
                             <canvas id="monthlyChart" height="260"></canvas>
@@ -514,7 +580,10 @@ $result_total_mes = $stmt_total_mes->get_result();
             pageLength: <?= $registros_por_pagina ?>,
             lengthMenu: [10, 25, 50, 100],
             order: [[7, 'desc']],
-            columnDefs: [{ targets: [2, 5], type: 'num-fmt' }]
+            columnDefs: [
+                { targets: [2, 5], type: 'num-fmt' },
+                { targets: 12, orderable: false, searchable: false }
+            ]
         });
 
         // Flatpickr

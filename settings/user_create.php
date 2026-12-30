@@ -1,11 +1,12 @@
 <?php
-session_start();
+require_once(__DIR__ . '/../protect/require_superadmin.php');
 include(__DIR__ . '/../config/config.php');
 
 $nome_usuario = $_SESSION['usuario_nome'] ?? 'Usuário';
 $partes   = explode(' ', trim($nome_usuario));
 $iniciais = strtoupper(substr($partes[0], 0, 1) . (isset($partes[1]) ? substr($partes[1], 0, 1) : ''));
 $primeiro_nome = $partes[0];
+$is_superadmin = ($_SESSION['nivel_acesso'] ?? '') === 'SUPERADMIN';
 
 $erro = '';
 
@@ -15,8 +16,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $nivel_acesso = trim($_POST['nivel_acesso'] ?? '');
     $ativo       = isset($_POST['ativo']) ? 1 : 0;
 
+    $niveis_permitidos = $is_superadmin ? ['ADMIN', 'USUARIO', 'SUPERADMIN'] : ['ADMIN', 'USUARIO'];
+
     if (empty($nome) || empty($email) || empty($nivel_acesso)) {
         $erro = 'Por favor, preencha todos os campos obrigatórios.';
+    } elseif (!in_array($nivel_acesso, $niveis_permitidos, true)) {
+        $erro = 'Nível de acesso inválido.';
     } else {
         $senha_hash = password_hash('1q2w3e4r5t', PASSWORD_DEFAULT);
         $stmt = $mysqli->prepare(
@@ -100,6 +105,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 <option value="">Selecione...</option>
                                 <option value="ADMIN"   <?= (isset($nivel_acesso) && $nivel_acesso === 'ADMIN')   ? 'selected' : '' ?>>Admin</option>
                                 <option value="USUARIO" <?= (isset($nivel_acesso) && $nivel_acesso === 'USUARIO') ? 'selected' : '' ?>>Usuário</option>
+                                <?php if ($is_superadmin): ?>
+                                    <option value="SUPERADMIN" <?= (isset($nivel_acesso) && $nivel_acesso === 'SUPERADMIN') ? 'selected' : '' ?>>Superadmin</option>
+                                <?php endif; ?>
                             </select>
                         </div>
                         <div class="form-group">
