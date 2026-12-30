@@ -14,6 +14,7 @@ if (!$empresa || !$produto) {
 }
 $url = 'product_stock_details.php?' . http_build_query(['empresa' => $empresa, 'produto' => $produto]);
 $superadmin = ($_SESSION['nivel_acesso'] ?? '') === 'SUPERADMIN';
+$podeConciliar = in_array($_SESSION['nivel_acesso'] ?? '', ['ADMIN', 'SUPERADMIN'], true);
 $nome = $_SESSION['usuario_nome'] ?? 'Usuário';
 if (empty($_SESSION['csrf_token'])) $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
 
@@ -41,7 +42,7 @@ function detalheCadastro(mysqli $db, int $empresa, int $produto, bool $travar = 
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    if (!$superadmin) { http_response_code(403); die('Acesso restrito ao superadministrador.'); }
+    if (!$podeConciliar) { http_response_code(403); die('Acesso restrito a administradores e superadministradores.'); }
     $emTransacao = false;
     try {
         if (!is_string($_POST['csrf_token'] ?? null) || !hash_equals($_SESSION['csrf_token'], $_POST['csrf_token']))
@@ -129,7 +130,7 @@ foreach ($lotes as $lote) {
 }
 if (count($saldos) !== 1) $pendencias[] = 'Há estoque ausente ou duplicado; não é possível ajustar automaticamente.';
 if (!$lotes) $pendencias[] = 'Nenhum lote cadastrado para esta empresa e produto.';
-$permite = $superadmin && count($saldos) === 1 && count($lotes) > 0;
+$permite = $podeConciliar && count($saldos) === 1 && count($lotes) > 0;
 $fornecedores = array_column($mysqli->query("SELECT id, nome FROM fornecedores")->fetch_all(MYSQLI_ASSOC), 'nome', 'id');
 $ajustes = [];
 if ($superadmin && count($saldos) === 1 && $mysqli->query("SHOW TABLES LIKE 'estoque_historico'")->num_rows > 0) {
@@ -224,7 +225,7 @@ $stmt->close();
             <label class="det-confirm"><input type="checkbox" name="conferido" value="1" required> Confirmei fisicamente o saldo e revisei os lotes acima. Autorizo o ajuste e o registro no histórico.</label>
             <button class="btn btn-primary" type="submit"><i class="fas fa-check"></i> Confirmar conciliação</button>
         </form>
-        <?php elseif (!$superadmin): ?><p class="det-note" style="margin-top:12px">Somente superadministradores podem conciliar o estoque.</p>
+        <?php elseif (!$podeConciliar): ?><p class="det-note" style="margin-top:12px">Somente administradores e superadministradores podem conciliar o estoque.</p>
         <?php else: ?><p class="det-note" style="margin-top:12px">A conciliação exige um único registro de estoque e pelo menos um lote. Cadastros ausentes ou duplicados precisam de conferência individual.</p><?php endif ?>
     </section>
     <section class="det-panel">

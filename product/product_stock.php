@@ -7,6 +7,7 @@ garantirEstruturaProdutos($mysqli);
 
 $nome = $_SESSION['usuario_nome'] ?? 'Usuário';
 $is_superadmin = ($_SESSION['nivel_acesso'] ?? '') === 'SUPERADMIN';
+$podeConciliar = in_array($_SESSION['nivel_acesso'] ?? '', ['ADMIN', 'SUPERADMIN'], true);
 
 function stockH($v): string {
     return htmlspecialchars((string) $v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
@@ -476,7 +477,7 @@ $cards = [
                             <?= stockSortHeader('qtd_lotes', 'Saldo dos lotes', $filtros, $ordem, $direcao, true) ?>
                             <?= stockSortHeader('valor_lotes', 'Valor dos lotes', $filtros, $ordem, $direcao, true) ?>
                             <?= stockSortHeader('situacao', 'Situação', $filtros, $ordem, $direcao) ?>
-                            <?php if ($is_superadmin): ?><th scope="col">Ações</th><?php endif ?>
+                            <?php if ($podeConciliar): ?><th scope="col">Ações</th><?php endif ?>
                         <?php endif ?>
                     </tr></thead>
                     <tbody>
@@ -500,15 +501,17 @@ $cards = [
                                 <td>
                                     <span class="st-status <?= stockH($labels[$r['situacao']][1]) ?>"><?= stockH($labels[$r['situacao']][0]) ?></span>
                                     <?php if ($r['divergente']): ?><span class="st-problem" title="<?= stockH(implode(' | ', $r['problemas'])) ?>"><?= stockH(implode(' · ', $r['problemas'])) ?></span>
-                                        <?php if (!$is_superadmin && $r['produto_valido'] !== null && $r['empresa_ativa'] !== null): ?><a class="st-link" href="product_stock_details.php?empresa=<?= (int) $r['id_empresa'] ?>&amp;produto=<?= (int) $r['id_produto'] ?>">Conferir lotes <i class="fas fa-arrow-right" aria-hidden="true"></i></a><?php endif ?>
+                                        <?php if (!$podeConciliar && $r['produto_valido'] !== null && $r['empresa_ativa'] !== null): ?><a class="st-link" href="product_stock_details.php?empresa=<?= (int) $r['id_empresa'] ?>&amp;produto=<?= (int) $r['id_produto'] ?>">Conferir lotes <i class="fas fa-arrow-right" aria-hidden="true"></i></a><?php endif ?>
                                     <?php endif ?>
                                 </td>
-                                <?php if ($is_superadmin): ?>
+                                <?php if ($podeConciliar): ?>
                                     <td><?php if ((int) $r['registros_estoque'] === 1 && $r['produto_valido'] !== null && $r['empresa_ativa'] !== null): ?>
                                         <?php if ($r['divergente']): ?>
                                             <a class="st-action" href="product_stock_details.php?empresa=<?= (int) $r['id_empresa'] ?>&amp;produto=<?= (int) $r['id_produto'] ?>"><i class="fas fa-check-double" aria-hidden="true"></i> Conciliar</a>
-                                        <?php else: ?>
+                                        <?php elseif ($is_superadmin): ?>
                                             <a class="st-action" href="product_stock_edit.php?id=<?= (int) $r['id_estoque'] ?>"><i class="fas fa-pen" aria-hidden="true"></i> Editar</a>
+                                        <?php else: ?>
+                                            <a class="st-action" href="product_stock_details.php?empresa=<?= (int) $r['id_empresa'] ?>&amp;produto=<?= (int) $r['id_produto'] ?>"><i class="fas fa-eye" aria-hidden="true"></i> Conferir</a>
                                         <?php endif ?>
                                     <?php else: ?><span class="st-note">Conferir registro</span><?php endif ?></td>
                                 <?php endif ?>

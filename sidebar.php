@@ -90,7 +90,7 @@ $iniciais ??= strtoupper(substr($partes[0], 0, 1) . (isset($partes[1]) ? substr(
     <div class="sidebar-footer-avatar"><?php echo $iniciais; ?></div>
     <div class="sidebar-footer-info">
       <div class="sidebar-footer-name"><?php echo htmlspecialchars($nome); ?></div>
-      <div class="sidebar-footer-role">Administrador</div>
+      <div class="sidebar-footer-role"><?= htmlspecialchars(['SUPERADMIN' => 'Superadministrador', 'ADMIN' => 'Administrador', 'USUARIO' => 'Usuário'][$_SESSION['nivel_acesso'] ?? ''] ?? 'Perfil não identificado', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></div>
     </div>
     <a href="/centro_de_custos/dashboard/logout.php" class="sidebar-footer-exit">
       <i class="fas fa-sign-out-alt"></i>
