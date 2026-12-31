@@ -2,6 +2,32 @@
 require_once(__DIR__.'/../product/entry_rules.php');
 require_once(__DIR__.'/../product/report_rules.php');
 const SUPPLIER_UFS=['AC','AL','AP','AM','BA','CE','DF','ES','GO','MA','MT','MS','MG','PA','PB','PR','PE','PI','RJ','RN','RS','RO','RR','SC','SP','SE','TO'];
+// Escopo dos novos endereços de fornecedores. UFs históricas não são removidas.
+function supplierCities(): array {
+    static $cities=null;
+    if($cities===null)$cities=require __DIR__.'/supplier_cities.php';
+    return $cities;
+}
+function supplierCanonicalCity(?string $uf,?string $cidade): ?string {
+    if($cidade===null||$cidade==='')return null;
+    $key=supplierNameKey($cidade);
+    foreach(supplierCities()[$uf??'']??[] as $name)
+        if(supplierNameKey($name)===$key)return $name;
+    return null;
+}
+function supplierValidateLocation(array &$data,?array $old): void {
+    $uf=$data['uf'];$cidade=$data['cidade'];
+    $same=$old!==null&&($old['uf']??null)===$uf&&($old['cidade']??null)===$cidade;
+    if($uf===null&&$cidade===null)return;
+    if(!isset(supplierCities()[$uf??''])){
+        if($same)return; // mantém cadastro anterior, sem permitir novas localidades fora de PE/AL
+        throw new DomainException('Selecione PE ou AL antes de escolher a cidade.');
+    }
+    if($cidade===null)return;
+    $canonical=supplierCanonicalCity($uf,$cidade);
+    if($canonical===null){if($same)return;throw new DomainException('Selecione uma cidade pertencente à UF informada.');}
+    $data['cidade']=$canonical;
+}
 const SUPPLIER_META=['cnpj','razao_social','contato','email','telefone','cidade','uf','observacoes'];
 function supplierReady(mysqli $db): bool {
     return ticTabelaExiste($db,'fornecedor_meta')&&ticTabelaExiste($db,'fornecedor_historico');

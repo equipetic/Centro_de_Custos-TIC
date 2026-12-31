@@ -31,3 +31,14 @@ supplierReject(fn()=>supplierFilter(['data_inicio'=>'2026-12-31','data_fim'=>'20
 $row=$d+['ativo'=>1];$hash=supplierHash($row);supplierCheckSnapshot($row,$hash);
 $row['ativo']=0;supplierReject(fn()=>supplierCheckSnapshot($row,$hash),'Alteração concorrente');
 echo "OK: CNPJ, cadastro, filtros, pesquisa literal e proteção de versão\n";
+
+// Localidades condicionadas ao estado; o legado não é sobrescrito sem ação do usuário.
+supplierAssert(185,count(supplierCities()['PE']),'Localidades PE');
+supplierAssert(102,count(supplierCities()['AL']),'Municípios AL');
+supplierAssert('Recife',supplierCanonicalCity('PE','RECIFE'),'Pré-seleção de cidade');
+supplierAssert('Maceió',supplierCanonicalCity('AL','Maceio'),'Nome canônico');
+supplierAssert(null,supplierCanonicalCity('AL','Recife'),'Estado incorreto');
+$loc=['uf'=>'PE','cidade'=>'RECIFE'];supplierValidateLocation($loc,null);supplierAssert('Recife',$loc['cidade'],'Normalização no servidor');
+supplierReject(function(){$d=['uf'=>'AL','cidade'=>'Recife'];supplierValidateLocation($d,null);},'Cidade incompatível');
+supplierReject(function(){$d=['uf'=>'SP','cidade'=>'São Paulo'];supplierValidateLocation($d,null);},'Novo estado fora do escopo');
+$old=['uf'=>'SP','cidade'=>'São Paulo'];$loc=$old;supplierValidateLocation($loc,$old);supplierAssert($old,$loc,'Legado preservado');
