@@ -140,12 +140,13 @@ try {
     $emTransacao = true;
 
     // Serializa as movimentações do mesmo produto, inclusive a primeira entrada.
-    $stmt = $mysqli->prepare("SELECT controla_serie FROM produtos WHERE id = ? FOR UPDATE");
+    $stmt = $mysqli->prepare("SELECT controla_serie, ativo FROM produtos WHERE id = ? FOR UPDATE");
     $stmt->bind_param('i', $id_produto);
     $stmt->execute();
     $produtoAtual = $stmt->get_result()->fetch_assoc();
     $stmt->close();
     if (!$produtoAtual) throw new DomainException('Produto inválido.');
+    if ((int) $produtoAtual['ativo'] !== 1) throw new DomainException('Produto inativo. Solicite a reativação antes de movimentar o estoque.');
     $stmt = $mysqli->prepare("SELECT id FROM empresas WHERE id = ?");
     $stmt->bind_param('i', $id_empresa);
     $stmt->execute();

@@ -88,7 +88,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         $empresaId = (int) $estoque['id_empresa'];
         $produtoId = (int) $estoque['id_produto'];
-        $stmt = $mysqli->prepare("SELECT controla_serie FROM produtos WHERE id = ? FOR UPDATE");
+        $stmt = $mysqli->prepare("SELECT controla_serie, ativo FROM produtos WHERE id = ? FOR UPDATE");
         $stmt->bind_param('i', $produtoId);
         $stmt->execute();
         $produtoAtual = $stmt->get_result()->fetch_assoc();
@@ -207,6 +207,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 throw new DomainException('Não é possível alterar estoque sem lote vinculado. Revise o histórico e o cadastro.');
         }
 
+        if ((int) $produtoAtual['ativo'] !== 1 && ($mudou_qtd || $alterouSeries || $total !== (int) $atual['quantidade']) && $total !== 0)
+            throw new DomainException('Produto inativo. Reative-o antes de registrar saldo ou aparelhos em estoque.');
         if (!$parConsistente && $mudou_qtd)
             throw new DomainException('Estoque divergente. Utilize a central de conciliação para alterar quantidades após conferência física.');
         // Linha do total (lote NULL): registra a alteração do saldo.

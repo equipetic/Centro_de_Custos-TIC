@@ -95,6 +95,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         $cadastro = detalheCadastro($mysqli, $empresa, $produto, true);
         if (!$cadastro) throw new DomainException('Empresa ou produto não localizado.');
+        if ((int) $cadastro['produto_ativo'] !== 1 && $fisico !== 0) throw new DomainException('Produto inativo. Reative-o antes de conciliar um saldo positivo.');
         // Mesma ordem da saída: lotes, aparelhos e estoque. Nunca apaga vínculos.
         $lotes = ticLotes($mysqli, $empresa, $produto, true);
         $saldos = ticSaldos($mysqli, $empresa, $produto, true);

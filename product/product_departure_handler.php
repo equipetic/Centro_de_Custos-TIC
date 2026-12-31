@@ -86,12 +86,13 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         // Valida a data e trava os pares antes de consultar o saldo para a saída.
         $dt = DateTimeImmutable::createFromFormat('!Y-m-d', $data_saida);
         if (!$dt || $dt->format('Y-m-d') !== $data_saida) throw new DomainException('Data de saída inválida.');
-        $stmt = $mysqli->prepare("SELECT controla_serie FROM produtos WHERE id = ? FOR UPDATE");
+        $stmt = $mysqli->prepare("SELECT controla_serie, ativo FROM produtos WHERE id = ? FOR UPDATE");
         $stmt->bind_param('i', $id_produto);
         $stmt->execute();
         $produtoAtual = $stmt->get_result()->fetch_assoc();
         $stmt->close();
         if (!$produtoAtual) throw new DomainException('Produto inválido.');
+        if ((int) $produtoAtual['ativo'] !== 1) throw new DomainException('Produto inativo. Solicite a reativação antes de movimentar o estoque.');
         $pares = [$id_empresa_origem];
         if ($id_empresa_destino) $pares[] = $id_empresa_destino;
         sort($pares, SORT_NUMERIC);

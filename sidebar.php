@@ -8,7 +8,7 @@ $ticRota = basename($_SERVER['SCRIPT_NAME'] ?? '');
 $ticNivelAcesso = $_SESSION['nivel_acesso'] ?? '';
 $ticPodeConciliar = in_array($ticNivelAcesso, ['ADMIN', 'SUPERADMIN'], true);
 $ticAtivo = $ticRota;
-if (in_array($ticRota, ['product_create.php', 'product_edit.php', 'product_form.php'], true)) $ticAtivo = 'product_menu.php';
+if (in_array($ticRota, ['product_create.php', 'product_edit.php', 'product_form.php', 'product_details.php', 'product_delete.php', 'product_categories.php'], true)) $ticAtivo = 'product_menu.php';
 if (in_array($ticRota, ['product_stock_edit.php', 'product_stock_history.php', 'product_stock_details.php'], true)) $ticAtivo = 'product_stock.php';
 if ($ticPodeConciliar && (($ticRota === 'product_stock.php' && ($_GET['view'] ?? '') === 'conciliacao') ||
     ($ticRota === 'product_stock_details.php' && ($_GET['origem'] ?? '') === 'conciliacao'))) $ticAtivo = 'conciliacao';

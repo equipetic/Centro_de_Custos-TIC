@@ -123,12 +123,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ((float) $atual['quantidade'] !== (float) (int) $atual['quantidade'])
                 throw new DomainException('Quantidade histórica fracionada. Revise a movimentação antes de alterar.');
             $produtoId = (int) $atual['id_produto'];
-            $stmt = $mysqli->prepare("SELECT controla_serie FROM produtos WHERE id = ? FOR UPDATE");
+            $stmt = $mysqli->prepare("SELECT controla_serie, ativo FROM produtos WHERE id = ? FOR UPDATE");
             $stmt->bind_param('i', $produtoId);
             $stmt->execute();
             $produtoAtual = $stmt->get_result()->fetch_assoc();
             $stmt->close();
             if (!$produtoAtual) throw new DomainException('Produto inválido.');
+            if ((int) $produtoAtual['ativo'] !== 1) throw new DomainException('Produto inativo. Solicite a reativação antes de movimentar o estoque.');
             if ((bool) $produtoAtual['controla_serie'] && $delta > 0)
                 throw new DomainException('Para acrescentar aparelhos, registre uma nova saída com identificação.');
             $stmt = $mysqli->prepare("SELECT id_empresa, id_produto FROM entrada_produto WHERE id_entrada = ?");
