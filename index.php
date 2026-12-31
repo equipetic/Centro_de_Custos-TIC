@@ -130,8 +130,8 @@ $email_cookie = isset($_COOKIE['email_salvo']) ? htmlspecialchars($_COOKIE['emai
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
 :root {
-    --bg:        #111113;
-    --panel:     #18181b;
+    --bg:        #000000;
+    --panel:     #000000;
     --border:    rgba(255,255,255,.07);
     --accent:    #2563eb;
     --accent-h:  #1d4ed8;
