@@ -47,7 +47,7 @@
 
     /* Layout */
     --sidebar-w:      234px;
-    --sidebar-bg:     #111113;
+    --sidebar-bg:     #000000;
     --surface:        #fff;
     --accent-light:   #60a5fa;
     --hero:           linear-gradient(115deg, #111113, #27272a);
