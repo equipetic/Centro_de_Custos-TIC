@@ -56,7 +56,6 @@ $ticProdutos = array_merge($ticProdutos, [
     </a>
   </div>
   <div class="sidebar-section">
-    <div class="sidebar-section-label">Principal</div>
     <?php $ticLink(['painel.php', 'dashboard/painel.php', 'Dashboard', 'fa-th-large']); ?>
   </div>
   <div class="sidebar-section">
