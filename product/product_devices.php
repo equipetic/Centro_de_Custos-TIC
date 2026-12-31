@@ -46,7 +46,7 @@ $aparelhos = array_slice($aparelhos, 0, LIMITE_APARELHOS);
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Aparelhos / IMEI</title>
+    <title>Itens serializados</title>
     <link rel="stylesheet" href="/centro_de_custos/assets/sistema.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
 </head>
@@ -58,9 +58,9 @@ $aparelhos = array_slice($aparelhos, 0, LIMITE_APARELHOS);
             <nav class="topbar-breadcrumb">
                 <a href="/centro_de_custos/dashboard/painel.php">Início</a>
                 <span>/</span>
-                <a href="/centro_de_custos/product/product_menu.php">Produtos</a>
+                <a href="/centro_de_custos/product/product_stock.php">Estoque</a>
                 <span>/</span>
-                <span class="current">Aparelhos</span>
+                <span class="current">Itens serializados</span>
             </nav>
             <div class="topbar-right">
                 <span class="topbar-username"><?= h($primeiro_nome) ?></span>
@@ -71,8 +71,9 @@ $aparelhos = array_slice($aparelhos, 0, LIMITE_APARELHOS);
         <div class="content">
             <div class="page-header">
                 <div>
-                    <span class="page-eyebrow">Produtos</span>
-                    <h1 class="page-title"><strong>Aparelhos</strong> / IMEI</h1>
+                    <span class="page-eyebrow">Estoque</span>
+                    <h1 class="page-title"><strong>Itens serializados</strong></h1>
+                    <p>Consulta de equipamentos por IMEI ou número de série.</p>
                 </div>
             </div>
 
@@ -81,7 +82,7 @@ $aparelhos = array_slice($aparelhos, 0, LIMITE_APARELHOS);
                 <div class="search-bar">
                     <div class="search-input-wrap">
                         <i class="fas fa-search"></i>
-                        <input type="text" name="busca" class="search-input" placeholder="IMEI, produto ou responsável..." value="<?= h($busca) ?>">
+                        <input type="text" name="busca" class="search-input" placeholder="IMEI, série, produto ou responsável..." value="<?= h($busca) ?>">
                     </div>
                     <select name="situacao" class="form-control" style="width:auto;" aria-label="Situação" onchange="this.form.submit()">
                         <option value="">Todos</option>
