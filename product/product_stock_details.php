@@ -4,6 +4,7 @@ require(__DIR__ . '/../config/config.php');
 require_once(__DIR__ . '/stock_lot_rules.php');
 require_once(__DIR__ . '/stock_history_table.php');
 require_once(__DIR__ . '/transferencia.php');
+require_once(__DIR__ . '/stock_minimum_rules.php');
 garantirEstruturaProdutos($mysqli);
 mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
 
@@ -34,13 +35,48 @@ function detalheData($v): string {
 }
 
 function detalheCadastro(mysqli $db, int $empresa, int $produto, bool $travar = false): ?array {
-    $stmt = $db->prepare("SELECT e.nome AS empresa, p.nome, p.marca, p.modelo, p.controla_serie
+    $stmt = $db->prepare("SELECT e.nome AS empresa, p.nome, p.marca, p.modelo, p.controla_serie, p.estoque_minimo, p.ativo AS produto_ativo, e.ativo AS empresa_ativa
         FROM empresas e CROSS JOIN produtos p WHERE e.id = ? AND p.id = ?" . ($travar ? " FOR UPDATE" : ""));
     $stmt->bind_param('ii', $empresa, $produto);
     $stmt->execute();
     $r = $stmt->get_result()->fetch_assoc();
     $stmt->close();
     return $r ?: null;
+}
+
+// Alteração de parâmetro independente da conciliação: nunca modifica estoque, lotes ou IMEIs.
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['minimo_acao'])) {
+    if (!$podeConciliar) { http_response_code(403); die('Acesso restrito a administradores e superadministradores.'); }
+    try {
+        if (!is_string($_POST['csrf_token'] ?? null) || !hash_equals($_SESSION['csrf_token'], $_POST['csrf_token']))
+            throw new DomainException('Sessão expirada. Reabra a consulta de estoque.');
+        $acao = $_POST['minimo_acao'];
+        if (!in_array($acao, ['salvar', 'padrao'], true)) throw new DomainException('Ação inválida.');
+        $cad = detalheCadastro($mysqli, $empresa, $produto);
+        if (!$cad || (int) $cad['produto_ativo'] !== 1 || (int) $cad['empresa_ativa'] !== 1 || count(ticSaldos($mysqli, $empresa, $produto)) !== 1)
+            throw new DomainException('Mínimos personalizados exigem um produto e empresa ativos com registro único de estoque.');
+        ticGarantirMinimos($mysqli);
+        if ($acao === 'padrao') {
+            $stmtMin = $mysqli->prepare("DELETE FROM estoque_minimos WHERE id_empresa = ? AND id_produto = ?");
+            $stmtMin->bind_param('ii', $empresa, $produto);
+        } else {
+            $min = ticMinimoInformado($_POST['minimo_empresa'] ?? null);
+            $idUsuario = (int) ($_SESSION['id'] ?? 0);
+            $stmtMin = $mysqli->prepare("INSERT INTO estoque_minimos (id_empresa, id_produto, quantidade_minima, atualizado_por)
+                VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE quantidade_minima = VALUES(quantidade_minima), atualizado_por = VALUES(atualizado_por), atualizado_em = CURRENT_TIMESTAMP");
+            $stmtMin->bind_param('iiii', $empresa, $produto, $min, $idUsuario);
+        }
+        $stmtMin->execute();
+        $stmtMin->close();
+        $_SESSION['success'] = $acao === 'padrao' ? 'Mínimo padrão do produto restaurado.' : 'Mínimo específico da empresa salvo.';
+    } catch (Throwable $e) {
+        if ($e instanceof DomainException) $_SESSION['error'] = $e->getMessage();
+        else {
+            error_log('Mínimo de estoque TIC: ' . $e->getMessage());
+            $_SESSION['error'] = 'Não foi possível salvar a configuração do mínimo. Verifique a estrutura do banco.';
+        }
+    }
+    header('Location: ' . $url . '#minimo-empresa'); exit;
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -121,6 +157,24 @@ $cadastro = detalheCadastro($mysqli, $empresa, $produto);
 if (!$cadastro) { http_response_code(404); die('Produto ou empresa não localizado.'); }
 $lotes = ticLotes($mysqli, $empresa, $produto);
 $saldos = ticSaldos($mysqli, $empresa, $produto);
+$minimoEmpresa = null;
+$minimoDisponivel = false;
+try {
+    if ($podeConciliar) ticGarantirMinimos($mysqli);
+    if (ticTabelaExiste($mysqli, 'estoque_minimos')) {
+        $stmtMin = $mysqli->prepare("SELECT quantidade_minima FROM estoque_minimos WHERE id_empresa = ? AND id_produto = ?");
+        $stmtMin->bind_param('ii', $empresa, $produto);
+        $stmtMin->execute();
+        $minimoEmpresa = $stmtMin->get_result()->fetch_assoc()['quantidade_minima'] ?? null;
+        $stmtMin->close();
+        $minimoDisponivel = true;
+    }
+} catch (Throwable $e) {
+    error_log('Mínimo de estoque TIC: ' . $e->getMessage());
+}
+$minimoGlobal = ticMinimoEfetivo(null, $cadastro['estoque_minimo']);
+$minimoAtual = ticMinimoEfetivo($minimoEmpresa, $cadastro['estoque_minimo']);
+$podeConfigurarMinimo = $podeConciliar && $minimoDisponivel && count($saldos) === 1 && (int) $cadastro['produto_ativo'] === 1 && (int) $cadastro['empresa_ativa'] === 1;
 $saldo = (int) array_sum(array_column($saldos, 'quantidade'));
 $soma = ticSomaLotes($lotes);
 $valor = 0;
@@ -196,6 +250,22 @@ $stmt->close();
         <article class="det-kpi">Valor estimado dos lotes<strong><?= detalheH(detalheMoney($valor)) ?></strong><p class="det-note">Sem frete</p></article>
     </section>
     <?php if ($pendencias): ?><div class="det-warning"><strong>Pendências:</strong> <?= detalheH(implode(' | ', $pendencias)) ?></div><?php endif ?>
+    <section class="det-panel" id="minimo-empresa">
+        <div class="det-panel-head"><div><h2>Estoque mínimo por empresa</h2><p class="det-note">Mínimo padrão do produto: <?= detalheQtd($minimoGlobal) ?> un.</p></div><span class="det-badge"><?= $minimoDisponivel ? detalheH(detalheQtd($minimoAtual) . ' un. · ' . ($minimoEmpresa === null ? 'Padrão' : 'Personalizado')) : 'Configuração por empresa indisponível' ?></span></div>
+        <?php if ($podeConfigurarMinimo): ?>
+            <form method="post" action="<?= detalheH($url . '#minimo-empresa') ?>">
+                <input type="hidden" name="csrf_token" value="<?= detalheH($_SESSION['csrf_token']) ?>">
+                <div style="display:flex;align-items:end;gap:10px;flex-wrap:wrap">
+                    <div><label for="minimo_empresa">Mínimo da empresa</label><input class="det-input" type="number" id="minimo_empresa" name="minimo_empresa" min="0" max="1000000" step="1" value="<?= (int) $minimoAtual ?>" required></div>
+                    <button type="submit" name="minimo_acao" value="salvar" class="btn btn-primary"><i class="fas fa-save" aria-hidden="true"></i> Salvar mínimo</button>
+                    <?php if ($minimoEmpresa !== null): ?><button type="submit" name="minimo_acao" value="padrao" class="btn" style="border:1px solid var(--border-strong)" formnovalidate>Restaurar padrão</button><?php endif ?>
+                </div>
+                <p class="det-note" style="margin-top:10px">Válido apenas para esta empresa. Zero desativa a sugestão de reposição por mínimo; não altera a indicação de saldo zerado. Nenhum saldo ou lote será alterado.</p>
+            </form>
+        <?php elseif (!$minimoDisponivel && $podeConciliar): ?><p class="det-note">Execute migrations/2026_12_31_estoque_minimos.sql se o usuário do banco não puder criar tabelas.</p>
+        <?php elseif ($podeConciliar): ?><p class="det-note">Necessário produto e empresa ativos e um registro único de estoque para configurar o mínimo.</p>
+        <?php else: ?><p class="det-note">Somente administradores podem alterar esta configuração.</p><?php endif ?>
+    </section>
     <section class="det-panel">
         <div class="det-panel-head"><h2>Lotes e aparelhos</h2><span class="det-note">Saldo remanescente por entrada · primeiro os mais antigos</span></div>
         <?php if ($permite): ?>

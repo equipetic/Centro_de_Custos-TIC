@@ -270,10 +270,10 @@ $titulo     = $editar ? 'Editar' : 'Novo';
                     </div>
 
                     <div class="form-group" style="max-width:220px;">
-                        <label class="form-label" for="estoque_minimo">Estoque mínimo por empresa</label>
+                        <label class="form-label" for="estoque_minimo">Estoque mínimo padrão</label>
                         <input type="number" class="form-control" id="estoque_minimo" name="estoque_minimo" min="0" step="1"
                                placeholder="<?= ESTOQUE_MINIMO_PADRAO ?>" value="<?= h($p['estoque_minimo']) ?>">
-                        <span class="form-hint">Abaixo disso, aparece como "Baixo" no estoque. Vazio usa <?= ESTOQUE_MINIMO_PADRAO ?>.</span>
+                        <span class="form-hint">Vazio usa <?= ESTOQUE_MINIMO_PADRAO ?>. Personalize por empresa nos detalhes da Gestão de estoque.</span>
                     </div>
 
                     <div class="form-footer">

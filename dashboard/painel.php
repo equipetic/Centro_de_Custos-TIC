@@ -3,6 +3,7 @@ require_once(__DIR__ . '/../protect/protect.php');
 require(__DIR__ . '/../config/config.php');
 require_once(__DIR__ . '/../product/transferencia.php');
 require_once(__DIR__ . '/../product/produto_funcoes.php');
+require_once(__DIR__ . '/../product/stock_minimum_rules.php');
 
 // Painel somente de leitura: não altera o estoque e não executa migrações.
 function dashH($valor): string {
@@ -162,14 +163,23 @@ $posicao = dashQuery($mysqli, "
 $estoque = $posicao[0] ?? null;
 
 // Apenas produtos ativos e combinações empresa/produto já cadastradas no estoque.
+$alertas = null;
+try {
+$joinMinimos = ticJoinMinimos($mysqli, 'x');
 $alertas = dashQuery($mysqli, "
-    SELECT COALESCE(SUM(CASE WHEN x.quantidade < COALESCE(p.estoque_minimo, " . ESTOQUE_MINIMO_PADRAO . ") THEN 1 ELSE 0 END), 0) AS baixo,
+    SELECT COALESCE(SUM(CASE WHEN x.quantidade < " . ticSqlMinimo() . " THEN 1 ELSE 0 END), 0) AS baixo,
            COALESCE(SUM(CASE WHEN x.quantidade <= 0 THEN 1 ELSE 0 END), 0) AS zerado
     FROM (
         SELECT id_empresa, id_produto, SUM(COALESCE(quantidade, 0)) AS quantidade
         FROM estoque $filtroEstoque GROUP BY id_empresa, id_produto
-    ) x JOIN produtos p ON p.id = x.id_produto WHERE p.ativo = 1",
+    ) x JOIN produtos p ON p.id = x.id_produto
+    JOIN empresas emp ON emp.id = x.id_empresa
+    $joinMinimos WHERE p.ativo = 1 AND emp.ativo = 1",
     $tipoEmpresa, $paramEmpresa, 'alertas_estoque', $erros);
+} catch (Throwable $e) {
+    $erros['alertas_estoque'] = true;
+    error_log('Dashboard TIC [mínimos]: ' . $e->getMessage());
+}
 $alerta = $alertas[0] ?? null;
 
 $aparelhos = dashQuery($mysqli, "
