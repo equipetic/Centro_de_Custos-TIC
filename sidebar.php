@@ -12,6 +12,7 @@ if (in_array($ticRota, ['product_create.php', 'product_edit.php', 'product_form.
 if (in_array($ticRota, ['product_stock_edit.php', 'product_stock_history.php', 'product_stock_details.php'], true)) $ticAtivo = 'product_stock.php';
 if ($ticPodeConciliar && (($ticRota === 'product_stock.php' && ($_GET['view'] ?? '') === 'conciliacao') ||
     ($ticRota === 'product_stock_details.php' && ($_GET['origem'] ?? '') === 'conciliacao'))) $ticAtivo = 'conciliacao';
+if ($ticRota === 'product_entry_receipt.php') $ticAtivo = 'product_entry.php';
 if ($ticRota === 'product_departure_edit.php') $ticAtivo = 'product_rel_departure.php';
 if (preg_match('/^(enterprise|state|city|sector|supplier|user)_(create|edit|level_edit)\.php$/D', $ticRota, $ticMatch)) $ticAtivo = $ticMatch[1] . '_menu.php';
 $ticEscape = static fn($s) => htmlspecialchars((string) $s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');

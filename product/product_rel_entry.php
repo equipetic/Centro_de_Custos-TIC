@@ -2,6 +2,8 @@
 require_once(__DIR__ . '/../protect/protect.php');
 include(__DIR__ . '/../config/config.php');
 require_once(__DIR__ . '/transferencia.php');
+require_once(__DIR__ . '/entry_rules.php');
+$entradaJoin = entryJoin(entryPrepare($mysqli, false));
 
 // Iniciais do nome do usuário para o avatar
 $nome = $_SESSION['usuario_nome'] ?? 'Usuário';
@@ -17,11 +19,12 @@ $pagina_atual = isset($_GET['pagina']) ? max(1, (int)$_GET['pagina']) : 1;
 $offset = ($pagina_atual - 1) * $registros_por_pagina;
 
 $sql = "SELECT e.id_empresa, emp.nome AS empresa, p.nome AS produto, f.nome AS fornecedor,
-               e.quantidade, e.valor_unitario, e.frete, e.valor_total, e.data_entrada, e.nf, e.observacao
+               e.quantidade, e.valor_unitario, e.frete, e.valor_total, e.data_entrada, e.nf, e.observacao, di.quantidade_original, di.id_documento, doc.numero_nf, doc.serie_nf
         FROM entrada_produto e
         JOIN empresas emp ON e.id_empresa = emp.id
         JOIN produtos p   ON e.id_produto  = p.id
         JOIN fornecedores f ON e.id_fornecedor = f.id
+        $entradaJoin
         WHERE 1=1";
 
 $params = [];
@@ -30,7 +33,7 @@ if (!empty($data_inicio) && !empty($data_fim)) {
     $params = [$data_inicio, $data_fim];
 }
 
-$sql .= " ORDER BY e.data_entrada DESC";
+$sql .= " ORDER BY e.data_entrada DESC, e.id_entrada DESC";
 $sql .= " LIMIT $registros_por_pagina OFFSET $offset";
 
 $stmt = $mysqli->prepare($sql);
@@ -305,6 +308,7 @@ $total_paginas   = ceil($total_registros / $registros_por_pagina);
         de <?php echo number_format($total_registros, 0, ',', '.'); ?>
       </span>
     </div>
+    <p style="padding:0 24px 8px;font-size:12px;color:var(--ink-3)">Quantidade original disponível nos novos recebimentos; registros antigos exibem apenas o saldo atual do lote.</p>
     <div style="overflow-x:auto">
       <table id="dataTable">
         <thead>
@@ -312,7 +316,7 @@ $total_paginas   = ceil($total_registros / $registros_por_pagina);
             <th>Empresa</th>
             <th>Produto</th>
             <th>Fornecedor</th>
-            <th style="text-align:right">Qtd</th>
+            <th style="text-align:right">Qtd. original</th><th style="text-align:right">Saldo lote</th>
             <th style="text-align:right">Vl. Unit.</th>
             <th style="text-align:right">Frete</th>
             <th style="text-align:right">Total</th>
@@ -327,12 +331,12 @@ $total_paginas   = ceil($total_registros / $registros_por_pagina);
             <td><?php echo htmlspecialchars($row['empresa']); ?></td>
             <td style="color:var(--ink-2)"><?php echo htmlspecialchars($row['produto']); ?></td>
             <td style="color:var(--ink-3)"><?php echo htmlspecialchars($row['fornecedor']); ?></td>
-            <td class="td-mono td-right"><?php echo number_format($row['quantidade'], 0, ',', '.'); ?></td>
+            <td class="td-mono td-right"><?= $row['quantidade_original'] === null ? '—' : number_format((int)$row['quantidade_original'], 0, ',', '.') ?></td><td class="td-mono td-right"><?php echo number_format($row['quantidade'], 0, ',', '.'); ?></td>
             <td class="td-mono td-right">R$&nbsp;<?php echo number_format($row['valor_unitario'], 2, ',', '.'); ?></td>
             <td class="td-mono td-right">R$&nbsp;<?php echo number_format($row['frete'], 2, ',', '.'); ?></td>
             <td class="td-total"><?php if (entradaEhTransferencia($row['observacao'])): ?><span class="badge badge-accent" title="Não é uma compra: o valor já consta na entrada da empresa de origem">Transferência</span><?php else: ?>R$&nbsp;<?php echo number_format($row['valor_total'], 2, ',', '.'); ?><?php endif; ?></td>
             <td class="td-mono"><?php echo date('d/m/Y', strtotime($row['data_entrada'])); ?></td>
-            <td><?php $arq_nf = basename(str_replace('\\', '/', (string) $row['nf'])); ?><?php if ($arq_nf !== '' && is_file(__DIR__ . '/../uploads/' . $arq_nf)): ?><a href="../nota_fiscal.php?arquivo=<?php echo urlencode($arq_nf); ?>" target="_blank" class="nf-tag">Ver NF</a><?php else: ?><span class="nf-tag"><?php echo htmlspecialchars((string) $row['nf']); ?></span><?php endif; ?></td>
+            <td><?php if ($row['id_documento'] !== null): ?><a href="product_entry_receipt.php?id=<?= (int)$row['id_documento'] ?>" class="nf-tag" title="Comprovante do recebimento"><?= $row['numero_nf']!==null?'NF '.h($row['numero_nf']).'/'.h($row['serie_nf']):'Recebimento #'.(int)$row['id_documento'] ?></a><br><?php endif ?><?php $arq_nf = basename(str_replace('\\', '/', (string) $row['nf'])); ?><?php if ($arq_nf !== '' && is_file(__DIR__ . '/../uploads/' . $arq_nf)): ?><a href="../nota_fiscal.php?arquivo=<?php echo urlencode($arq_nf); ?>" target="_blank" rel="noopener" class="nf-tag">Ver NF</a><?php else: ?><span class="nf-tag"><?php echo htmlspecialchars($arq_nf!==''?$arq_nf:'—'); ?></span><?php endif; ?></td>
             <td>
               <?php if (!empty($row['observacao'])): ?>
                 <?php echo nl2br(htmlspecialchars($row['observacao'])); ?>

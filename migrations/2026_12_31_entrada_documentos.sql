@@ -1,0 +1,48 @@
+-- Agrupa somente as novas entradas. Nenhuma quantidade, preço ou lote histórico é alterado.
+CREATE TABLE IF NOT EXISTS entrada_documentos (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    token CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    id_empresa INT NOT NULL,
+    id_fornecedor INT NOT NULL,
+    empresa_nome VARCHAR(255) NOT NULL,
+    fornecedor_nome VARCHAR(255) NOT NULL,
+    numero_nf VARCHAR(20) NULL,
+    serie_nf VARCHAR(10) NULL,
+    chave_nfe CHAR(44) CHARACTER SET ascii COLLATE ascii_bin NULL,
+    referencia_nf CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
+    fingerprint CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    arquivo_sha256 CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
+    data_entrada DATE NOT NULL,
+    valor_itens DECIMAL(10,2) NOT NULL,
+    frete DECIMAL(10,2) NOT NULL,
+    valor_total DECIMAL(10,2) NOT NULL,
+    nf_arquivo VARCHAR(50) NULL,
+    observacao TEXT NULL,
+    id_usuario INT NOT NULL,
+    usuario_nome VARCHAR(255) NOT NULL,
+    confirmou_duplicidade TINYINT(1) NOT NULL DEFAULT 0,
+    criado_em TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uk_doc_token (token),
+    UNIQUE KEY uk_doc_chave (chave_nfe),
+    UNIQUE KEY uk_doc_referencia (referencia_nf),
+    KEY idx_doc_fingerprint (fingerprint),
+    KEY idx_doc_arquivo (arquivo_sha256),
+    KEY idx_doc_data (data_entrada)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+CREATE TABLE IF NOT EXISTS entrada_documento_itens (
+    id_entrada INT NOT NULL PRIMARY KEY,
+    id_documento BIGINT UNSIGNED NOT NULL,
+    linha INT UNSIGNED NOT NULL,
+    id_produto INT NOT NULL,
+    produto_nome VARCHAR(255) NOT NULL,
+    quantidade_original INT NOT NULL,
+    valor_unitario DECIMAL(10,2) NOT NULL,
+    frete DECIMAL(10,2) NOT NULL,
+    valor_total DECIMAL(10,2) NOT NULL,
+    series_originais LONGTEXT NULL,
+    aviso_preco VARCHAR(500) NULL,
+    confirmou_preco TINYINT(1) NOT NULL DEFAULT 0,
+    UNIQUE KEY uk_documento_linha (id_documento,linha),
+    CONSTRAINT fk_entrada_doc FOREIGN KEY (id_documento) REFERENCES entrada_documentos(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
