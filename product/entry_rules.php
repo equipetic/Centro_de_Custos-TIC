@@ -144,7 +144,8 @@ function entrySignature(array $p): string {
 }
 function entryProducts(mysqli $db,array $p,bool $lock=false): array {
     $empresa=catalogQuery($db,'SELECT id,nome FROM empresas WHERE id=? AND ativo=1','i',[$p['empresa']])[0]??null;
-    $fornecedor=catalogQuery($db,'SELECT id,nome FROM fornecedores WHERE id=? AND ativo=1','i',[$p['fornecedor']])[0]??null;
+    // Serializa a validação com a desativação do fornecedor durante a gravação da entrada.
+    $fornecedor=catalogQuery($db,'SELECT id,nome FROM fornecedores WHERE id=? AND ativo=1'.($lock?' FOR UPDATE':''),'i',[$p['fornecedor']])[0]??null;
     if (!$empresa||!$fornecedor) throw new DomainException('Selecione uma empresa e fornecedor ativos.');
     $ids=array_values(array_unique(array_column($p['linhas'],'id_produto')));sort($ids,SORT_NUMERIC);
     $produtos=[];

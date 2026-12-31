@@ -1,0 +1,14 @@
+.supplier-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:11px;align-items:end;padding:16px;margin-bottom:16px}
+.supplier-filters .supplier-search{grid-column:span 2}
+.supplier-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.supplier-wide{grid-column:1/-1}
+.supplier-wrap{max-width:930px;margin:0 auto}
+.supplier-rank{display:grid;gap:6px;margin-bottom:14px}
+.supplier-rank-line{display:flex;justify-content:space-between;gap:12px;align-items:center;font-size:13px}
+.supplier-rank-track{height:7px;border-radius:6px;background:var(--paper-2);overflow:hidden}
+.supplier-rank-track span{display:block;height:100%;background:var(--accent);border-radius:6px}
+.supplier-table td{vertical-align:middle}
+.supplier-currency{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap!important}
+.supplier-confirm{display:flex;gap:8px;align-items:flex-start;font-size:13px;margin:16px 0}
+.supplier-confirm input{margin-top:3px}
+@media(max-width:620px){.supplier-grid{grid-template-columns:1fr}.supplier-filters{grid-template-columns:1fr}.supplier-filters .supplier-search{grid-column:auto}.supplier-rank-line{flex-wrap:wrap}}

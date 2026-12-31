@@ -1,0 +1,11 @@
+# Homologação — Gestão de fornecedores
+- Faça backup; atualize o código. Abra Cadastros > Fornecedores como administrador. Confira as tabelas fornecedor_meta e fornecedor_historico. Se CREATE não for permitido, execute migrations/2026_12_31_fornecedores.sql com o administrador do banco.
+- Confirme que IDs, nomes e situação dos fornecedores antigos e seus lotes/notas não foram modificados. Verifique a consulta sem as tabelas complementares (somente leitura).
+- Cadastre um fornecedor de teste (CNPJ opcional). Teste CNPJ numérico e alfanumérico, inválidos, duplicação inclusive com fornecedor inativo, campos de contato e UF.
+- Edite em duas abas (a segunda gravação deve ser rejeitada se os dados mudaram). Confira alterações com nome do usuário e horário.
+- Compare o valor registrado no perfil e no ranking com o relatório de entradas para o mesmo período/empresa, excluindo transferências internas. Quantidade original desconhecida no legado deve aparecer como traço, não como saldo atual.
+- Consulte NF de lote legado e recebimento novo. Teste o filtro e paginação com mais de 25 registros.
+- Compare preços por produto (mesmo ID), em duas empresas. O último preço deve ser o do registro válido mais recente, desempate pelo ID do lote. Preços zero, negativos, sem data e transferências não entram. O valor é histórico sem frete, não cotação.
+- Desative um fornecedor como ADMIN com justificativa e confirmação. Acesse o perfil e histórico; todos os lotes permanecem vinculados. Confira que não aparece nas seleções de novas compras. Reative.
+- Verifique que usuário comum ainda consegue cadastrar/editar, mas não desativar ou reativar, inclusive via POST direto. Valide bloqueio de CSRF e o teste de concorrência entre desativação e entrada em homologação.
+- Execute php tests/supplier_rules_test.php e php -l nos arquivos alterados. Confira os menus e a responsividade.

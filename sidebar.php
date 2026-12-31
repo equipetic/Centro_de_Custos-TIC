@@ -16,6 +16,7 @@ if ($ticRota === 'product_entry_receipt.php') $ticAtivo = 'product_entry.php';
 if (in_array($ticRota, ['product_departure_edit.php', 'product_departure_receipt.php'], true)) $ticAtivo = 'product_rel_departure.php';
 if ($ticRota === 'maintenance_details.php') $ticAtivo = 'maintenance_menu.php';
 if ($ticRota === 'smartphone_device.php') $ticAtivo = 'smartphone_inventory.php';
+if (in_array($ticRota, ['supplier_details.php','supplier_prices.php','supplier_form.php'], true)) $ticAtivo = 'supplier_menu.php';
 // Serviços realizados é uma visão de relatório da mesma página de manutenções.
 // O dashboard antigo também envia datas sem indicar view.
 if ($ticRota === 'maintenance_menu.php') {
