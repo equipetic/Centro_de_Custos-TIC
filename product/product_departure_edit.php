@@ -2,6 +2,7 @@
 include(__DIR__ . '/../config/config.php');
 include(__DIR__ . '/../protect/require_superadmin.php');
 require_once(__DIR__ . '/stock_lot_rules.php');
+require_once(__DIR__ . '/departure_rules.php');
 garantirEstruturaProdutos($mysqli);
 mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
 
@@ -87,6 +88,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         exit();
     }
 
+    // Para registros agrupados, o comprovante é imutável e a edição precisa ser auditada.
+    $documentoSaida = null;
+    if (ticTabelaExiste($mysqli,'saida_documento_itens')) {
+        $documentoSaida = catalogQuery($mysqli,'SELECT id_documento FROM saida_documento_itens WHERE id_saida=?','i',[$id_saida])[0]['id_documento'] ?? null;
+        if ($documentoSaida && !departureReady($mysqli)) {
+            $_SESSION['error'] = 'Histórico indisponível. Execute a migração de documentos de saída antes de editar.';
+            header("Location: product_departure_edit.php?id=" . $id_saida); exit;
+        }
+    }
     $mysqli->begin_transaction();
 
     try {
@@ -96,6 +106,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $stmt->execute();
         $atual = $stmt->get_result()->fetch_assoc();
         if (!$atual) throw new Exception('Registro de saída não encontrado.');
+        $auditAntes = $documentoSaida ? departureEditSnapshot($mysqli,$id_saida) : null;
 
         // IMEIs desmarcados voltam ao lote de origem
         $vinculados = aparelhosDaSaida($mysqli, $id_saida);
@@ -204,6 +215,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (abs($delta) > 0.0001 || $devolver) {
             ticConferirPar(ticLotes($mysqli, $empresaOrigem, $produtoId, true), ticSaldos($mysqli, $empresaOrigem, $produtoId, true));
         }
+        if ($documentoSaida) departureAudit($mysqli,(int)$documentoSaida,$id_saida,$auditAntes,departureEditSnapshot($mysqli,$id_saida));
         $mysqli->commit();
         $_SESSION['success'] = 'Saída de produto atualizada com sucesso!';
         header("Location: product_rel_departure.php");

@@ -1,0 +1,12 @@
+# Homologação – Saída agrupada
+Use uma cópia de homologação do banco. Faça backup antes de atualizar produção. Execute a migração caso o usuário do MySQL não possa criar tabelas automaticamente. Não executar baixas fictícias em produção.
+
+1. Rodar `php tests/departure_rules_test.php`, `php tests/stock_lot_rules_test.php` e, se houver Node.js, `node tests/departure_ui_test.js`.
+2. Entrega: escolha origem, ticket, recebedor, entregador, setor, tipo de custo, cidade/estado e data. Adicione dois produtos com saldo conhecido, um com dois lotes de preços diferentes. Selecionar PEPS, conferir e confirmar. Antes da confirmação não deve existir saída. Após salvar, todas as quantidades/lotes baixados, uma linha de saída por lote e um comprovante. Confira o valor no relatório, CSV e página de detalhes.
+3. Pesquisar por código TIC e código de barras cadastrado; com leitor USB, confirmar pelo Enter. Remover item, trocar origem e confirmar que os lotes são atualizados. Produto repetido na mesma saída não deve ser aceito.
+4. Manual: selecionar diferentes lotes, conferir soma; em aparelho identificado, selecionar séries explicitamente. Testar ausência/duplicidade de IMEI, quantidade acima do saldo e divergência estoque/lotes: nenhuma gravação.
+5. Concorrência: abrir duas abas, conferir a mesma saída e confirmar em uma. A outra deve recusar a conferência antiga. Reenviar o POST da mesma saída não gera segunda baixa; repetir ticket/produto com outro token exige confirmação explícita de entrega distinta.
+6. Transferir dois produtos entre empresas: saldo decrementa na origem e cresce no destino, lote equivalente mantém fornecedor, NF e preço, IMEI segue para destino; relatório não contabiliza consumo. Conferir eventual divergência no destino e rollback.
+7. Simular falha durante segundo item em ambiente isolado: nenhum lote, saída, aparelho, estoque, transferência, movimento ou documento parcial deve permanecer. Não executar este teste em produção.
+8. Abrir comprovante, imprimir/salvar PDF; conferir valores e responsáveis. Editar saída agrupada como SUPERADMIN via relatório; original permanece e histórico identifica valores, operador e data. Saídas legadas continuam no relatório e CSV sem comprovante.
+9. Conferir filtros, gráfico e totais legados; nenhuma mudança no cálculo de custo. Em caso de problemas, parar novas baixas e restaurar versão anterior do código a partir do Git; não apagar tabelas/documentos registrados.

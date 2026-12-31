@@ -6,7 +6,9 @@ require_once(__DIR__ . '/../protect/protect.php');
 include(__DIR__ . '/../config/config.php');
 require_once(__DIR__ . '/transferencia.php');
 require_once(__DIR__ . '/produto_funcoes.php');
+require_once(__DIR__ . '/departure_rules.php');
 garantirEstruturaProdutos($mysqli);
+$departureJoin = departureJoin(departurePrepare($mysqli,false));
 $mysqli->query("SET SESSION group_concat_max_len = 100000");
 
 $nome = $_SESSION['usuario_nome'] ?? 'Usuário';
@@ -65,7 +67,7 @@ if ($f_responsavel !== '') {
     $types     .= "s";
 }
 
-$sql = "SELECT s.id_saida,
+$sql = "SELECT s.id_saida, si.id_documento,
             emp.nome AS empresa,
             p.nome AS produto,
             s.valor_unitario,
@@ -87,7 +89,7 @@ $sql = "SELECT s.id_saida,
         JOIN produtos p    ON s.id_produto = p.id
         JOIN setores setr  ON s.id_setor   = setr.id
         JOIN cidades c     ON s.id_cidade  = c.id
-        JOIN estados e     ON s.id_estado  = e.id"
+        JOIN estados e     ON s.id_estado  = e.id" . $departureJoin
         . $where_sql .
         " ORDER BY s.data_saida DESC, s.id_saida ASC";
 
@@ -473,12 +475,13 @@ $result_total_mes = $stmt_total_mes->get_result();
                                         <td><?= htmlspecialchars($row['estado']) ?></td>
                                         <td><?= nl2br(htmlspecialchars($row['observacao'])) ?></td>
                                         <td>
+                                            <?php if ($row['id_documento']): ?><a href="product_departure_receipt.php?id=<?= (int)$row['id_documento'] ?>" class="btn btn-secondary btn-sm" title="Comprovante da saída agrupada"><i class="fas fa-file-alt"></i> #<?= (int)$row['id_documento'] ?></a><?php endif; ?>
                                             <?php if ($is_superadmin): ?>
                                                 <a href="product_departure_edit.php?id=<?= (int)$row['id_saida'] ?>"
                                                    class="btn btn-secondary btn-sm" title="Alterar esta saída">
                                                     <i class="fas fa-pen"></i> Alterar
                                                 </a>
-                                            <?php else: ?>
+                                            <?php elseif (!$row['id_documento']): ?>
                                                 <span style="color:var(--ink-4);font-size:12px;">—</span>
                                             <?php endif; ?>
                                         </td>

@@ -3,7 +3,9 @@ require_once(__DIR__ . '/../protect/protect.php');
 include(__DIR__ . '/../config/config.php');
 require_once(__DIR__ . '/transferencia.php');
 require_once(__DIR__ . '/produto_funcoes.php');
+require_once(__DIR__ . '/departure_rules.php');
 garantirEstruturaProdutos($mysqli);
+$departureJoin = departureJoin(departurePrepare($mysqli,false));
 $mysqli->query("SET SESSION group_concat_max_len = 100000");
 
 header('Content-Type: text/csv; charset=UTF-8');
@@ -14,7 +16,7 @@ $output = fopen('php://output', 'w');
 fputcsv($output, [
     'Empresa', 'Produto', 'Valor Unitario', 'Setor', 'Responsavel',
     'Quantidade', 'Tipo de Custo', 'Data Entrada', 'Data Saida',
-    'Numero Ticket', 'Cidade', 'Estado', 'Observacao', 'Transferencia', 'Valor Total', 'IMEI / Serie'
+    'Numero Ticket', 'Cidade', 'Estado', 'Observacao', 'Transferencia', 'Valor Total', 'IMEI / Serie', 'Comprovante'
 ], ';');
 
 $data_inicio = $_GET['data_inicio'] ?? '';
@@ -25,7 +27,7 @@ $tipo_custo  = $_GET['tipo_custo']  ?? '';
 $setor       = $_GET['setor']       ?? '';
 $responsavel = $_GET['responsavel'] ?? '';
 
-$sql = "SELECT emp.nome AS empresa, p.nome AS produto,
+$sql = "SELECT si.id_documento, emp.nome AS empresa, p.nome AS produto,
                COALESCE(s.valor_unitario, ep.valor_unitario) AS valor_unitario,
                setr.nome AS setor, s.responsavel, s.quantidade, s.tipo_custo,
                ep.data_entrada, s.data_saida, s.numero_ticket,
@@ -40,7 +42,7 @@ $sql = "SELECT emp.nome AS empresa, p.nome AS produto,
         LEFT JOIN entrada_produto ep ON s.id_lote = ep.id_entrada
         JOIN setores setr         ON s.id_setor   = setr.id
         JOIN cidades c            ON s.id_cidade  = c.id
-        JOIN estados e            ON s.id_estado  = e.id
+        JOIN estados e            ON s.id_estado  = e.id" . $departureJoin . "
         WHERE 1=1";
 
 $params = [];
@@ -104,7 +106,8 @@ while ($row = $result->fetch_assoc()) {
         // Transferência fica com total zero para o custo não ser contado duas vezes
         number_format($row['transferencia'] ? 0 : $row['quantidade'] * $row['valor_unitario'], 2, ',', '.'),
         // ="..." evita que o Excel mostre o IMEI como 3,59E+14
-        ctype_digit((string) $row['series']) ? '="' . $row['series'] . '"' : $row['series']
+        ctype_digit((string) $row['series']) ? '="' . $row['series'] . '"' : $row['series'],
+        $row['id_documento'] ?? ''
     ], ';');
 }
 
