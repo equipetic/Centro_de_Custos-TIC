@@ -1,0 +1,21 @@
+/* Páginas de recuperação e troca de senha — identidade TIC. */
+body.tic-auth {
+    min-height: 100vh; background: radial-gradient(ellipse at 15% 0%, #1e3a8a55, transparent 55%), #111113;
+    color: #f4f4f5; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    padding: 24px 16px; display: grid; align-content: center;
+}
+.tic-auth > .container { width: 100%; max-width: 460px; background: #18181b; padding: 27px;
+    border: 1px solid #3f3f46; border-radius: 16px; box-shadow: 0 16px 36px #0005; margin-top: 0 !important; }
+.tic-auth-logo { display: block; width: 100%; max-width: 310px; height: auto; margin: 0 auto 24px; border-radius: 8px; }
+.tic-auth h2 { font-size: 23px; font-weight: 700; margin-bottom: 24px; }
+.tic-auth :is(.form-label,label) { color: #d4d4d8; font-size: 14px; font-weight: 600; }
+.tic-auth .form-control { color:#f4f4f5; background:#27272a; border:1px solid #52525b; border-radius:8px; min-height:43px; }
+.tic-auth .form-control::placeholder { color: #a1a1aa; }
+.tic-auth .form-control:focus { color:#fff; background:#27272a; border-color:#60a5fa; box-shadow:0 0 0 3px #2563eb33; }
+.tic-auth :is(.btn-primary,.btn-success) { width: 100%; min-height: 43px; background:#2563eb; border-color:#2563eb; color:#fff; font-weight:650; border-radius:8px; }
+.tic-auth :is(.btn-primary,.btn-success):hover { background:#1d4ed8; border-color:#1d4ed8; }
+.tic-auth .btn-link { color: #93c5fd; }
+.tic-auth-change > .container { max-width: 480px; }
+.tic-auth-change .row > div { max-width: 100%; flex: 0 0 100%; }
+.tic-auth-change .card { background: #18181b; border: 1px solid #3f3f46; border-radius: 10px; }
+.tic-auth-change .card-header.bg-primary { background:#27272a !important; }

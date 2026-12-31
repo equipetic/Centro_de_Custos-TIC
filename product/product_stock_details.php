@@ -181,8 +181,10 @@ $stmt->close();
 <div class="mobile-bar"><button class="hamburger" type="button" aria-label="Abrir menu" onclick="toggleSidebar()"><i class="fas fa-bars"></i></button><span class="mobile-bar-title">Centro de Custos TIC</span><span></span></div>
 <div class="overlay" id="overlay" onclick="toggleSidebar()"></div>
 <?php include(__DIR__ . '/../sidebar.php'); ?>
-<main class="main"><div class="det">
-    <header class="det-head"><div><a class="det-link" href="<?= detalheH($urlVoltar) ?>"><i class="fas fa-arrow-left"></i> <?= $daCentral ? 'Central de conciliação' : 'Estoque' ?></a><h1><?= detalheH(rotuloProduto($cadastro)) ?></h1><p class="det-sub"><?= detalheH($cadastro['empresa']) ?> · Lotes e conciliação</p></div>
+<main class="main">
+<?php $ticTopbarTitle = 'Lotes e conciliação'; include(__DIR__ . '/../topbar.php'); ?>
+<div class="det">
+    <header class="det-head"><div class="tic-heading"><span class="tic-heading-icon"><i class="fas fa-boxes-stacked" aria-hidden="true"></i></span><div><a class="det-link" href="<?= detalheH($urlVoltar) ?>"><i class="fas fa-arrow-left"></i> <?= $daCentral ? 'Central de conciliação' : 'Estoque' ?></a><h1><?= detalheH(rotuloProduto($cadastro)) ?></h1><p class="det-sub"><?= detalheH($cadastro['empresa']) ?> · Lotes e conciliação</p></div></div>
     <span class="det-badge <?= $saldo !== $soma || $pendencias ? 'warn' : '' ?>"><?= $saldo === $soma && !$pendencias ? 'Conciliado' : 'Conferência necessária' ?></span></header>
     <?php foreach (['success','error'] as $tipo): if (isset($_SESSION[$tipo])): ?>
         <div class="alert alert-<?= $tipo === 'error' ? 'danger' : 'success' ?>"><?= detalheH($_SESSION[$tipo]) ?></div>

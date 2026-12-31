@@ -130,28 +130,28 @@ $email_cookie = isset($_COOKIE['email_salvo']) ? htmlspecialchars($_COOKIE['emai
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
 :root {
-    --bg:        #0b0f1a;
-    --panel:     #111827;
+    --bg:        #111113;
+    --panel:     #18181b;
     --border:    rgba(255,255,255,.07);
     --accent:    #2563eb;
     --accent-h:  #1d4ed8;
     --accent-g:  #3b82f6;
     --text:      #f1f5f9;
-    --muted:     #64748b;
+    --muted:     #a1a1aa;
     --error:     #f87171;
     --success:   #34d399;
-    --input-bg:  #1e293b;
+    --input-bg:  #27272a;
     --radius:    14px;
     --shadow:    0 32px 80px rgba(0,0,0,.6);
     --glow:      0 0 60px rgba(37,99,235,.25);
 }
 
 html, body {
-    height: 100%;
+    min-height: 100%;
     font-family: 'DM Sans', sans-serif;
     background: var(--bg);
     color: var(--text);
-    overflow: hidden;
+    overflow-x: hidden;
 }
 
 /* ─── Background pattern ───────────────────── */
@@ -243,6 +243,8 @@ body::before {
 }
 
 .card-title span { color: var(--accent-g); }
+.login-logo { display:block; width:100%; max-width:330px; height:auto; border-radius:8px; }
+.card-title { margin: 12px 0; }
 
 .card-sub {
     margin-top: 6px;
@@ -309,7 +311,7 @@ body::before {
     transition: border-color .2s, box-shadow .2s;
 }
 
-.form-input::placeholder { color: #374151; }
+.form-input::placeholder { color: #a1a1aa; }
 
 .form-input:focus {
     border-color: var(--accent);
@@ -438,7 +440,7 @@ body::before {
     <!-- Header -->
     <div class="card-header">
       <p class="brand-tag">DTEL Telecom</p>
-      <h1 class="card-title">Centro de <span>Custos</span> TIC</h1>
+      <h1 class="card-title"><img class="login-logo" src="/centro_de_custos/assets/logo-tic.png" alt="Centro de Custos TIC" width="330" height="110"></h1>
       <p class="card-sub">Acesse sua conta para continuar</p>
     </div>
 

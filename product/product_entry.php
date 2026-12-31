@@ -28,13 +28,21 @@ $primeiro_nome = $partes[0];
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" rel="stylesheet">
 
     <style>
-        body { background: #f8f9fa; }
-        .form-container {
+        body { background: var(--paper); font-family: var(--font-body); color: var(--ink); }
+        .tic-entry { max-width: 1150px; width: 100%; margin: 0 auto; }
+        .tic-entry .form-container {
             background: #fff;
-            padding: 30px;
-            border-radius: 10px;
-            box-shadow: 0 4px 10px rgba(0,0,0,.1);
+            padding: clamp(17px, 3vw, 30px);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-lg);
+            box-shadow: var(--shadow-sm);
         }
+        .tic-entry .form-label { color: var(--ink-2); font-size: 13px; font-weight: 650; }
+        .tic-entry :is(.form-control,.form-select) { border-color: var(--border-strong); border-radius: var(--radius-sm); }
+        .tic-entry :is(.form-control,.form-select):focus { border-color: var(--accent); box-shadow: 0 0 0 3px #2563eb22; }
+        .tic-entry .btn-primary { background: var(--accent); border-color: var(--accent); }
+        .tic-entry .btn-primary:hover { background: var(--accent-h); border-color: var(--accent-h); }
+        .tic-entry .select2-container { width: 100% !important; }
         .select2-container .select2-selection--single {
             height: 38px;
         }
@@ -47,15 +55,19 @@ $primeiro_nome = $partes[0];
     </style>
 </head>
 <body>
-
+<div class="mobile-bar"><button class="hamburger" type="button" aria-label="Abrir menu lateral" onclick="toggleSidebar()"><i class="fas fa-bars" aria-hidden="true"></i></button><span class="mobile-bar-title">Centro de Custos TIC</span><span></span></div>
+<div class="overlay" id="overlay" onclick="toggleSidebar()"></div>
 <?php include(__DIR__ . '/../sidebar.php'); ?>
-
-<div class="container mt-5">
+<main class="main">
+<?php $ticTopbarTitle = 'Entrada de produtos'; include(__DIR__ . '/../topbar.php'); ?>
+<div class="content tic-entry">
+    <div class="page-header">
+        <div class="tic-heading"><span class="tic-heading-icon"><i class="fas fa-arrow-down" aria-hidden="true"></i></span><div><h1 class="page-title">Entrada de produto</h1></div></div>
+    </div>
     <div class="row justify-content-center">
-        <div class="col-lg-8">
+        <div class="col-lg-10">
 
             <div class="form-container">
-                <h3 class="mb-4 text-center">📦 Entrada de Produto</h3>
 
                 <?php if (!empty($_SESSION['success'])): ?>
                     <div class="alert alert-success"><?= htmlspecialchars($_SESSION['success'], ENT_QUOTES, 'UTF-8'); unset($_SESSION['success']); ?></div>
@@ -184,6 +196,7 @@ $primeiro_nome = $partes[0];
         </div>
     </div>
 </div>
+</main>
 
 <!-- JS -->
 <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>

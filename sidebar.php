@@ -2,115 +2,153 @@
 $nome     ??= $_SESSION['usuario_nome'] ?? 'Usuário';
 $partes     = explode(' ', trim($nome));
 $iniciais ??= strtoupper(substr($partes[0], 0, 1) . (isset($partes[1]) ? substr($partes[1], 0, 1) : ''));
+
+// Marca uma única opção pela rota e pelo contexto, sem alterar autorizações.
+$ticRota = basename($_SERVER['SCRIPT_NAME'] ?? '');
+$ticNivelAcesso = $_SESSION['nivel_acesso'] ?? '';
+$ticPodeConciliar = in_array($ticNivelAcesso, ['ADMIN', 'SUPERADMIN'], true);
+$ticAtivo = $ticRota;
+if (in_array($ticRota, ['product_create.php', 'product_edit.php', 'product_form.php'], true)) $ticAtivo = 'product_menu.php';
+if (in_array($ticRota, ['product_stock_edit.php', 'product_stock_history.php', 'product_stock_details.php'], true)) $ticAtivo = 'product_stock.php';
+if ($ticPodeConciliar && (($ticRota === 'product_stock.php' && ($_GET['view'] ?? '') === 'conciliacao') ||
+    ($ticRota === 'product_stock_details.php' && ($_GET['origem'] ?? '') === 'conciliacao'))) $ticAtivo = 'conciliacao';
+if ($ticRota === 'product_departure_edit.php') $ticAtivo = 'product_rel_departure.php';
+if (preg_match('/^(enterprise|state|city|sector|supplier|user)_(create|edit|level_edit)\.php$/D', $ticRota, $ticMatch)) $ticAtivo = $ticMatch[1] . '_menu.php';
+$ticEscape = static fn($s) => htmlspecialchars((string) $s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+$ticLink = static function (array $item) use ($ticAtivo, $ticEscape): void {
+    [$chave, $url, $rotulo, $icone] = $item;
+    $ativo = $chave === $ticAtivo;
+    ?>
+    <a href="<?= $ticEscape('/centro_de_custos/' . $url) ?>"<?= $ativo ? ' class="active" aria-current="page"' : '' ?>>
+      <i class="fas <?= $ticEscape($icone) ?>" aria-hidden="true"></i><span><?= $ticEscape($rotulo) ?></span>
+    </a>
+    <?php
+};
+$ticGrupo = static function (string $id, string $rotulo, string $icone, array $itens) use ($ticLink, $ticAtivo, $ticEscape): void {
+    $aberto = in_array($ticAtivo, array_column($itens, 0), true);
+    ?>
+    <button class="dropdown-btn<?= $aberto ? ' open' : '' ?>" type="button" aria-controls="<?= $ticEscape($id) ?>" aria-expanded="<?= $aberto ? 'true' : 'false' ?>">
+      <i class="fas <?= $ticEscape($icone) ?>" aria-hidden="true"></i><span><?= $ticEscape($rotulo) ?></span>
+      <i class="fas fa-caret-down" aria-hidden="true"></i>
+    </button>
+    <div id="<?= $ticEscape($id) ?>" class="dropdown-container<?= $aberto ? ' is-open' : '' ?>">
+      <?php foreach ($itens as $item) $ticLink($item); ?>
+    </div>
+    <?php
+};
+$ticProdutos = [
+    ['product_menu.php', 'product/product_menu.php', 'Produtos', 'fa-box'],
+    ['product_stock.php', 'product/product_stock.php', 'Gestão de estoque', 'fa-boxes-stacked'],
+];
+if ($ticPodeConciliar) $ticProdutos[] = ['conciliacao', 'product/product_stock.php?view=conciliacao', 'Conciliação de estoque', 'fa-scale-balanced'];
+$ticProdutos = array_merge($ticProdutos, [
+    ['product_devices.php', 'product/product_devices.php', 'Aparelhos / IMEI', 'fa-mobile-screen-button'],
+    ['product_entry.php', 'product/product_entry.php', 'Entrada', 'fa-arrow-down'],
+    ['product_departure.php', 'product/product_departure.php', 'Saída', 'fa-arrow-up'],
+    ['product_rel_entry.php', 'product/product_rel_entry.php', 'Rel. Entradas', 'fa-file-lines'],
+    ['product_rel_departure.php', 'product/product_rel_departure.php', 'Rel. Saídas', 'fa-file-lines'],
+]);
 ?>
-<nav class="sidebar" id="sidebar">
-  <!-- Logo / Header -->
+<nav class="sidebar" id="sidebar" aria-label="Menu principal">
   <div class="sidebar-logo">
-    <div class="sidebar-logo-eyebrow">Sistema</div>
     <a href="/centro_de_custos/dashboard/painel.php" class="sidebar-logo-link">
-    <div class="sidebar-logo-name">Centro de Custos<br>TIC</div>
+      <img class="sidebar-brand-image" src="/centro_de_custos/assets/logo-tic.png" alt="Centro de Custos TIC" width="204" height="68">
     </a>
   </div>
-
-  <!-- Principal -->
   <div class="sidebar-section">
     <div class="sidebar-section-label">Principal</div>
-    <a href="/centro_de_custos/dashboard/painel.php">
-      <i class="fas fa-th-large"></i> Dashboard
-    </a>
+    <?php $ticLink(['painel.php', 'dashboard/painel.php', 'Dashboard', 'fa-th-large']); ?>
   </div>
-
-  <!-- Produtos -->
   <div class="sidebar-section">
     <div class="sidebar-section-label">Produtos</div>
-
-    <button class="dropdown-btn">
-      <i class="fas fa-box"></i> Gestão de Produtos
-      <i class="fas fa-caret-down"></i>
-    </button>
-
-    <div class="dropdown-container">
-      <a href="/centro_de_custos/product/product_stock.php">Estoque</a>
-      <?php if (in_array($_SESSION['nivel_acesso'] ?? '', ['ADMIN', 'SUPERADMIN'], true)): ?>
-      <a href="/centro_de_custos/product/product_stock.php?view=conciliacao">Conciliação de estoque</a>
-      <?php endif; ?>
-      <a href="/centro_de_custos/product/product_menu.php">Produto</a>
-      <a href="/centro_de_custos/product/product_devices.php">Aparelhos / IMEI</a>
-      <a href="/centro_de_custos/product/product_entry.php">Entrada</a>
-      <a href="/centro_de_custos/product/product_departure.php">Saída</a>
-      <a href="/centro_de_custos/product/product_rel_entry.php">Rel. Entradas</a>
-      <a href="/centro_de_custos/product/product_rel_departure.php">Rel. Saídas</a>
-    </div>
+    <?php $ticGrupo('tic-menu-produtos', 'Gestão de Produtos', 'fa-box', $ticProdutos); ?>
   </div>
-
-  <!-- Manutenção -->
   <div class="sidebar-section">
     <div class="sidebar-section-label">Manutenção</div>
-
-    <button class="dropdown-btn">
-      <i class="fas fa-mobile-alt"></i> Smartphones
-      <i class="fas fa-caret-down"></i>
-    </button>
-
-    <div class="dropdown-container">
-      <a href="/centro_de_custos/smartphone_maintenance/maintenance_menu.php">Menu</a>
-      <a href="/centro_de_custos/smartphone_maintenance/maintenance_entry.php">Entrada</a>
-    </div>
+    <?php $ticGrupo('tic-menu-manutencao', 'Smartphones', 'fa-mobile-alt', [
+        ['maintenance_menu.php', 'smartphone_maintenance/maintenance_menu.php', 'Menu', 'fa-list'],
+        ['maintenance_entry.php', 'smartphone_maintenance/maintenance_entry.php', 'Entrada', 'fa-plus'],
+    ]); ?>
   </div>
-
-  <!-- Cadastros -->
   <div class="sidebar-section">
     <div class="sidebar-section-label">Cadastros</div>
-    <a href="/centro_de_custos/settings/supplier_menu.php">
-      <i class="fas fa-truck"></i> Fornecedores
-    </a>
-    <?php if (($_SESSION['nivel_acesso'] ?? '') === 'SUPERADMIN'): ?>
-    <a href="/centro_de_custos/settings/user_menu.php">
-      <i class="fas fa-users"></i> Usuários
-    </a>
+    <?php $ticLink(['supplier_menu.php', 'settings/supplier_menu.php', 'Fornecedores', 'fa-truck']); ?>
+    <?php if ($ticNivelAcesso === 'SUPERADMIN'): ?>
+      <?php $ticLink(['user_menu.php', 'settings/user_menu.php', 'Usuários', 'fa-users']); ?>
     <?php endif; ?>
   </div>
-
-  <!-- Configurações -->
   <div class="sidebar-section">
     <div class="sidebar-section-label">Configurações</div>
-
-    <button class="dropdown-btn">
-      <i class="fas fa-cogs"></i> Sistema
-      <i class="fas fa-caret-down"></i>
-    </button>
-
-    <div class="dropdown-container">
-      <a href="/centro_de_custos/settings/enterprise_menu.php">Empresas</a>
-      <a href="/centro_de_custos/settings/state_menu.php">Estados</a>
-      <a href="/centro_de_custos/settings/city_menu.php">Cidades</a>
-      <a href="/centro_de_custos/settings/sector_menu.php">Setores</a>
-    </div>
+    <?php $ticGrupo('tic-menu-sistema', 'Sistema', 'fa-cogs', [
+        ['enterprise_menu.php', 'settings/enterprise_menu.php', 'Empresas', 'fa-building'],
+        ['state_menu.php', 'settings/state_menu.php', 'Estados', 'fa-map'],
+        ['city_menu.php', 'settings/city_menu.php', 'Cidades', 'fa-location-dot'],
+        ['sector_menu.php', 'settings/sector_menu.php', 'Setores', 'fa-sitemap'],
+    ]); ?>
   </div>
-
-   <!-- Footer -->
   <div class="sidebar-footer">
-    <div class="sidebar-footer-avatar"><?php echo $iniciais; ?></div>
+    <div class="sidebar-footer-avatar"><?= $ticEscape($iniciais) ?></div>
     <div class="sidebar-footer-info">
-      <div class="sidebar-footer-name"><?php echo htmlspecialchars($nome); ?></div>
-      <div class="sidebar-footer-role"><?= htmlspecialchars(['SUPERADMIN' => 'Superadministrador', 'ADMIN' => 'Administrador', 'USUARIO' => 'Usuário'][$_SESSION['nivel_acesso'] ?? ''] ?? 'Perfil não identificado', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></div>
+      <div class="sidebar-footer-name"><?= $ticEscape($nome) ?></div>
+      <div class="sidebar-footer-role"><?= $ticEscape(['SUPERADMIN' => 'Superadministrador', 'ADMIN' => 'Administrador', 'USUARIO' => 'Usuário'][$ticNivelAcesso] ?? 'Perfil não identificado') ?></div>
     </div>
-    <a href="/centro_de_custos/dashboard/logout.php" class="sidebar-footer-exit">
-      <i class="fas fa-sign-out-alt"></i>
+    <a href="/centro_de_custos/dashboard/logout.php" class="sidebar-footer-exit" aria-label="Sair" title="Sair">
+      <i class="fas fa-sign-out-alt" aria-hidden="true"></i>
     </a>
   </div>
-
 </nav>
-
 <script>
-    document.addEventListener("DOMContentLoaded", function () {
-        document.querySelectorAll(".dropdown-btn").forEach(btn => {
-            btn.addEventListener("click", function () {
-                const content = this.nextElementSibling;
-                const isOpen = content.style.display === "block";
-                content.style.display = isOpen ? "none" : "block";
-                this.classList.toggle("open", !isOpen);
-            });
+document.addEventListener('DOMContentLoaded', function () {
+    const sidebar = document.getElementById('sidebar');
+    if (!sidebar) return;
+    sidebar.querySelectorAll('.dropdown-btn').forEach(btn => {
+        btn.addEventListener('click', function () {
+            const content = document.getElementById(btn.getAttribute('aria-controls'));
+            if (!content) return;
+            const open = content.classList.toggle('is-open');
+            btn.classList.toggle('open', open);
+            btn.setAttribute('aria-expanded', String(open));
         });
     });
+    if (typeof window.toggleSidebar !== 'function') {
+        window.toggleSidebar = function () {
+            const open = sidebar.classList.toggle('open');
+            document.getElementById('overlay')?.classList.toggle('open', open);
+            document.querySelector('.mobile-bar .hamburger')?.setAttribute('aria-expanded', String(open));
+        };
+    }
+    const breadcrumb = document.querySelector('.topbar-breadcrumb');
+    if (breadcrumb) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'tic-menu-toggle';
+        btn.setAttribute('aria-controls', 'sidebar');
+        btn.innerHTML = '<i class="fas fa-bars" aria-hidden="true"></i>';
+        const sync = function () {
+            const collapsed = document.body.classList.contains('tic-menu-collapsed');
+            btn.setAttribute('aria-expanded', String(!collapsed));
+            btn.setAttribute('aria-label', collapsed ? 'Expandir menu lateral' : 'Recolher menu lateral');
+            btn.title = collapsed ? 'Expandir menu' : 'Recolher menu';
+        };
+        try { document.body.classList.toggle('tic-menu-collapsed', localStorage.getItem('tic-menu-collapsed') === '1'); } catch (e) {}
+        btn.addEventListener('click', () => {
+            const collapsed = document.body.classList.toggle('tic-menu-collapsed');
+            try { localStorage.setItem('tic-menu-collapsed', collapsed ? '1' : '0'); } catch (e) {}
+            sync();
+        });
+        breadcrumb.prepend(btn);
+        sync();
+    }
+    const mobile = document.querySelector('.mobile-bar .hamburger');
+    if (mobile) {
+        mobile.setAttribute('type', 'button');
+        mobile.setAttribute('aria-controls', 'sidebar');
+        mobile.setAttribute('aria-expanded', String(sidebar.classList.contains('open')));
+        if (!mobile.hasAttribute('aria-label')) mobile.setAttribute('aria-label', 'Abrir menu lateral');
+        mobile.addEventListener('click', () => mobile.setAttribute('aria-expanded', String(sidebar.classList.contains('open'))));
+    }
+    document.addEventListener('keydown', e => {
+        if (e.key === 'Escape' && sidebar.classList.contains('open')) window.toggleSidebar();
+    });
+});
 </script>

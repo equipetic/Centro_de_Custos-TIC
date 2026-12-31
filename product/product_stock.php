@@ -362,13 +362,16 @@ if ($central) {
 <div class="overlay" id="overlay" onclick="toggleSidebar()"></div>
 <?php include(__DIR__ . '/../sidebar.php'); ?>
 <main class="main">
+<?php $ticTopbarTitle = $central ? 'Conciliação de estoque' : 'Gestão de estoque'; include(__DIR__ . '/../topbar.php'); ?>
 <div class="st">
     <header class="st-header">
-        <div><h1><?= $central ? 'Conciliação de estoque' : 'Gestão de estoque' ?></h1><p class="st-sub"><?= $central ? 'Confira divergências por produto e empresa. Nenhum saldo é alterado sem conferência física.' : 'Posição atual dos produtos, lotes e necessidades de reposição.' ?></p></div>
+        <div class="tic-heading"><span class="tic-heading-icon"><i class="fas <?= $central ? 'fa-scale-balanced' : 'fa-boxes-stacked' ?>" aria-hidden="true"></i></span><div><h1><?= $central ? 'Conciliação de estoque' : 'Gestão de estoque' ?></h1><p class="st-sub"><?= $central ? 'Confira divergências por produto e empresa. Nenhum saldo é alterado sem conferência física.' : 'Posição atual dos produtos, lotes e necessidades de reposição.' ?></p></div></div>
+        <div class="tic-heading-actions">
         <?php if ($central): ?><a class="st-action" href="<?= stockH(stockUrl($filtros, ['view' => '', 'status' => '', 'ordem' => '', 'direcao' => ''])) ?>"><i class="fas fa-arrow-left" aria-hidden="true"></i> Gestão de estoque</a><?php elseif ($podeConciliar): ?><a class="st-action" href="<?= stockH(stockUrl($filtros, ['view' => 'conciliacao', 'status' => '', 'ordem' => '', 'direcao' => ''])) ?>"><i class="fas fa-scale-balanced" aria-hidden="true"></i> Central de conciliação</a><?php endif ?>
         <?php if ($is_superadmin): ?>
             <a class="st-action" href="product_stock_history.php"><i class="fas fa-history" aria-hidden="true"></i> Histórico de alterações</a>
         <?php endif ?>
+        </div>
     </header>
 
     <?php foreach (['success' => 'check-circle', 'error' => 'exclamation-circle'] as $tipo => $icone): ?>
@@ -432,7 +435,7 @@ if ($central) {
         </div>
     </form>
 
-    <section aria-label="Indicadores do estoque" class="st-grid">
+    <section aria-label="Indicadores do estoque" class="st-grid<?= $central ? ' st-grid-central' : '' ?>">
         <?php foreach ($cards as [$titulo, $valor, $observacao, $icone, $cor]): ?>
             <article class="st-kpi">
                 <div class="st-kpi-top"><span class="st-kpi-label"><?= stockH($titulo) ?></span><span class="st-icon <?= stockH($cor) ?>"><i class="fas <?= stockH($icone) ?>" aria-hidden="true"></i></span></div>

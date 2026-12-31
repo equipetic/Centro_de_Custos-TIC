@@ -301,8 +301,6 @@ $cardsEstoque = [
         .dash-empty { font-size:13px; text-align:center; padding:24px 8px; color:var(--ink-3); }
         .dash-footnote { margin-top:10px; color:var(--ink-3); font-size:11px; }
         .dash :is(a,button,input,select):focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
-        .sidebar a[href="/centro_de_custos/dashboard/painel.php"] { color:#fff; background:rgba(255,255,255,.10); }
-        .sidebar .sidebar-logo a[href="/centro_de_custos/dashboard/painel.php"] { background:transparent; }
         @media(max-width:1300px) { .dash-grid-stock { grid-template-columns:repeat(2,minmax(0,1fr)); } }
         @media(max-width:1050px) { .dash { padding:25px 22px 40px; } .dash-columns { grid-template-columns:1fr; } .dash-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
         @media(max-width:768px) { .dash { padding:72px 15px 32px; } .dash-head { align-items:flex-start; } .dash-filter { width:100%; } .dash-filter select { max-width:180px; } }
@@ -317,12 +315,13 @@ $cardsEstoque = [
 <div class="overlay" id="overlay" onclick="toggleSidebar()"></div>
 <?php include(__DIR__ . '/../sidebar.php'); ?>
 <main class="main">
+<?php $ticTopbarTitle = 'Dashboard'; include(__DIR__ . '/../topbar.php'); ?>
 <div class="dash">
     <header class="dash-head">
-        <div>
+        <div class="tic-heading"><span class="tic-heading-icon"><i class="fas fa-chart-line" aria-hidden="true"></i></span><div>
             <h1>Dashboard de custos</h1>
             <p class="dash-sub">Olá, <?= dashH($primeiroNome) ?>. Acompanhe compras, saídas e estoque da TIC.</p>
-        </div>
+        </div></div>
         <form class="dash-filter" method="get" action="painel.php">
             <div>
                 <label for="empresa">Empresa</label>

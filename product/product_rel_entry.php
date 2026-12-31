@@ -59,7 +59,7 @@ $total_paginas   = ceil($total_registros / $registros_por_pagina);
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
 
   <style>
-    .main { padding: 40px 44px 60px; }
+    .entry-report { padding: 28px 30px 48px; }
 
     .btn-export {
       background: var(--success-bg); color: var(--success);
@@ -185,7 +185,7 @@ $total_paginas   = ceil($total_registros / $registros_por_pagina);
     .page-dots { color: var(--ink-4); font-size: 14px; padding: 0 4px; }
 
     @media (max-width: 900px) {
-      .main { padding: 72px 20px 40px; }
+      .entry-report { padding: 24px 20px 40px; }
       .stats-row { grid-template-columns: 1fr 1fr; }
       .page-header { flex-wrap: wrap; gap: 12px; }
       .btn-export { width: 100%; justify-content: center; }
@@ -194,6 +194,7 @@ $total_paginas   = ceil($total_registros / $registros_por_pagina);
       .filter-actions { width: 100%; }
       .filter-actions .btn { flex: 1; justify-content: center; }
     }
+    @media (max-width: 768px) { .entry-report { padding: 72px 15px 36px; } }
     @media (max-width: 600px) {
       .stats-row { grid-template-columns: 1fr; }
       .table-card-header { flex-direction: column; align-items: flex-start; gap: 4px; }
@@ -218,7 +219,8 @@ $total_paginas   = ceil($total_registros / $registros_por_pagina);
 
 <!-- Main Content -->
 <main class="main">
-
+<?php $ticTopbarTitle = 'Relatório de entradas'; include(__DIR__ . '/../topbar.php'); ?>
+<div class="content entry-report">
   <!-- Page Header -->
   <div class="page-header">
     <div>
@@ -382,6 +384,7 @@ $total_paginas   = ceil($total_registros / $registros_por_pagina);
 
   </nav>
 
+</div>
 </main>
 
 <script>
