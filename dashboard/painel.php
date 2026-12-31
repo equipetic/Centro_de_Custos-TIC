@@ -220,8 +220,9 @@ $ultimasSaidas = dashQuery($mysqli, "
     'ss' . $tipoEmpresa, $mesParams, 'ultimas_saidas', $erros);
 
 $datasRelatorio = ['data_inicio' => $inicio->format('Y-m-d'), 'data_fim' => $fim->modify('-1 day')->format('Y-m-d')];
-$linkEntradas = '../product/product_rel_entry.php?' . http_build_query($datasRelatorio);
-$linkSaidas = '../product/product_rel_departure.php?' . http_build_query($datasRelatorio + ($empresa > 0 ? ['empresa' => $empresaNome] : []));
+$filtrosRelatorio = $datasRelatorio + ['movimento'=>'normal'] + ($empresa > 0 ? ['empresa_id'=>$empresa] : []);
+$linkEntradas = '../product/product_rel_entry.php?' . http_build_query($filtrosRelatorio);
+$linkSaidas = '../product/product_rel_departure.php?' . http_build_query($filtrosRelatorio);
 $linkManutencao = '../smartphone_maintenance/maintenance_menu.php?' . http_build_query($datasRelatorio);
 
 $cardsMes = [
