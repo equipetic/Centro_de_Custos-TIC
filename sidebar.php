@@ -14,6 +14,8 @@ if ($ticPodeConciliar && (($ticRota === 'product_stock.php' && ($_GET['view'] ??
     ($ticRota === 'product_stock_details.php' && ($_GET['origem'] ?? '') === 'conciliacao'))) $ticAtivo = 'conciliacao';
 if ($ticRota === 'product_entry_receipt.php') $ticAtivo = 'product_entry.php';
 if ($ticRota === 'product_departure_edit.php') $ticAtivo = 'product_rel_departure.php';
+if ($ticRota === 'maintenance_details.php') $ticAtivo = 'maintenance_menu.php';
+if ($ticRota === 'smartphone_device.php') $ticAtivo = 'smartphone_inventory.php';
 if (preg_match('/^(enterprise|state|city|sector|supplier|user)_(create|edit|level_edit)\.php$/D', $ticRota, $ticMatch)) $ticAtivo = $ticMatch[1] . '_menu.php';
 $ticEscape = static fn($s) => htmlspecialchars((string) $s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $ticLink = static function (array $item) use ($ticAtivo, $ticEscape): void {
@@ -66,8 +68,9 @@ $ticProdutos = array_merge($ticProdutos, [
   <div class="sidebar-section">
     <div class="sidebar-section-label">Manutenção</div>
     <?php $ticGrupo('tic-menu-manutencao', 'Smartphones', 'fa-mobile-alt', [
-        ['maintenance_menu.php', 'smartphone_maintenance/maintenance_menu.php', 'Menu', 'fa-list'],
-        ['maintenance_entry.php', 'smartphone_maintenance/maintenance_entry.php', 'Entrada', 'fa-plus'],
+        ['maintenance_menu.php', 'smartphone_maintenance/maintenance_menu.php', 'Manutenções', 'fa-wrench'],
+        ['smartphone_inventory.php', 'smartphone_maintenance/smartphone_inventory.php', 'Aparelhos / IMEI', 'fa-mobile-screen'],
+        ['maintenance_entry.php', 'smartphone_maintenance/maintenance_entry.php', 'Abrir manutenção', 'fa-plus'],
     ]); ?>
   </div>
   <div class="sidebar-section">

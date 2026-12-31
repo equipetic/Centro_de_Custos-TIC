@@ -1,147 +1,140 @@
 <?php
-require_once(__DIR__ . '/../protect/protect.php');
-include(__DIR__ . '/../config/config.php');
-
-// Validação básica do ID
-$id = isset($_POST['id']) ? intval($_POST['id']) : 0;
-
-// Sanitização dos dados de entrada
-$descricao_servico = trim(filter_input(INPUT_POST, 'descricao_servico', FILTER_SANITIZE_STRING));
-$imei = trim(filter_input(INPUT_POST, 'imei', FILTER_SANITIZE_STRING));
-$data_servico = filter_input(INPUT_POST, 'data_servico', FILTER_SANITIZE_STRING);
-$valor = str_replace(',', '.', filter_input(INPUT_POST, 'valor', FILTER_SANITIZE_STRING));
-$tipo_custo = trim(filter_input(INPUT_POST, 'tipo_custo', FILTER_SANITIZE_STRING));
-$responsavel = trim(filter_input(INPUT_POST, 'responsavel', FILTER_SANITIZE_STRING));
-$observacao = trim(filter_input(INPUT_POST, 'observacao', FILTER_SANITIZE_STRING));
-$nota_fiscal = "";
-
-// Validações básicas
-if (empty($descricao_servico) || empty($imei) || empty($data_servico) || empty($valor) || empty($tipo_custo) || empty($responsavel)) {
-    $_SESSION['error'] = "Todos os campos obrigatórios devem ser preenchidos!";
-    header("Location: " . ($id > 0 ? "maintenance_edit.php?id=$id" : "maintenance_entry.php"));
-    exit;
-}
-
-// Validação do valor numérico
-if (!is_numeric($valor)) {
-    $_SESSION['error'] = "O valor deve ser um número válido!";
-    header("Location: " . ($id > 0 ? "maintenance_edit.php?id=$id" : "maintenance_entry.php"));
-    exit;
-}
-
-// Validação da data
-if (!DateTime::createFromFormat('Y-m-d', $data_servico)) {
-    $_SESSION['error'] = "Data inválida!";
-    header("Location: " . ($id > 0 ? "maintenance_edit.php?id=$id" : "maintenance_entry.php"));
-    exit;
-}
-
-// Configurações de upload
-$uploadDir = __DIR__ . '/../uploads';
-$permitidos = ['pdf', 'jpg', 'jpeg', 'png'];
-$tamanhoMaximo = 2 * 1024 * 1024; // 2MB
-
-// Verifica e cria o diretório de uploads
-if (!file_exists($uploadDir)) {
-    if (!mkdir($uploadDir, 0777, true)) {
-        $_SESSION['error'] = "Falha ao criar diretório para uploads!";
-        header("Location: " . ($id > 0 ? "maintenance_edit.php?id=$id" : "maintenance_entry.php"));
-        exit;
-    }
-}
-
-// Processamento do upload da nota fiscal
-if (!empty($_FILES['nota_fiscal']['name'])) {
-    $file = $_FILES['nota_fiscal'];
-    $extensao = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
-    
-    // Validação do arquivo
-    if (!in_array($extensao, $permitidos)) {
-        $_SESSION['error'] = "Formato de arquivo inválido! Apenas PDF, JPG e PNG são permitidos.";
-        header("Location: " . ($id > 0 ? "maintenance_edit.php?id=$id" : "maintenance_entry.php"));
-        exit;
-    }
-
-    if ($file['size'] > $tamanhoMaximo) {
-        $_SESSION['error'] = "O arquivo deve ter no máximo 2MB.";
-        header("Location: " . ($id > 0 ? "maintenance_edit.php?id=$id" : "maintenance_entry.php"));
-        exit;
-    }
-
-    // Gera nome único para o arquivo
-    $nomeArquivo = uniqid('nf_', true) . '.' . $extensao;
-    $caminhoArquivo = $uploadDir . '/' . $nomeArquivo;
-
-    if (move_uploaded_file($file['tmp_name'], $caminhoArquivo)) {
-        $nota_fiscal = '/uploads/' . $nomeArquivo;
-    } else {
-        $_SESSION['error'] = "Erro ao salvar a Nota Fiscal.";
-        header("Location: " . ($id > 0 ? "maintenance_edit.php?id=$id" : "maintenance_entry.php"));
-        exit;
-    }
-}
-
-// Se for edição, mantém o arquivo antigo se não foi enviado um novo
-if ($id > 0 && empty($nota_fiscal)) {
-    $stmt = $mysqli->prepare("SELECT nota_fiscal FROM manutencao_celular WHERE id = ?");
-    $stmt->bind_param("i", $id);
-    $stmt->execute();
-    $result = $stmt->get_result();
-    $dadosAntigos = $result->fetch_assoc();
-    $stmt->close();
-
-    if (!empty($dadosAntigos['nota_fiscal'])) {
-        $nota_fiscal = $dadosAntigos['nota_fiscal'];
-    }
-}
-
-// Prepara a query para inserção ou atualização
-if ($id > 0) {
-    $stmt = $mysqli->prepare("UPDATE manutencao_celular SET 
-                             descricao_servico=?, 
-                             imei=?, 
-                             data_servico=?, 
-                             valor=?, 
-                             tipo_custo=?,
-                             responsavel=?,
-                             observacao=?,
-                             nota_fiscal=? 
-                             WHERE id=?");
-    $stmt->bind_param("ssssssssi", 
-                     $descricao_servico, 
-                     $imei, 
-                     $data_servico, 
-                     $valor,
-                     $tipo_custo,
-                     $responsavel,
-                     $observacao,
-                     $nota_fiscal, 
-                     $id);
-} else {
-    $stmt = $mysqli->prepare("INSERT INTO manutencao_celular 
-                            (descricao_servico, imei, data_servico, valor, tipo_custo, responsavel, nota_fiscal) 
-                            VALUES (?, ?, ?, ?, ?, ?, ?)");
-    $stmt->bind_param("sssssss", 
-                     $descricao_servico, 
-                     $imei, 
-                     $data_servico, 
-                     $valor,
-                     $tipo_custo,
-                     $responsavel,
-                     $nota_fiscal);
-}
-
-// Executa a query
-if ($stmt->execute()) {
-    $_SESSION['success'] = "Manutenção " . ($id > 0 ? "atualizada" : "registrada") . " com sucesso!";
-} else {
-    $_SESSION['error'] = "Erro ao salvar manutenção: " . $stmt->error;
-}
-
-$stmt->close();
-$mysqli->close();
-
-// Redireciona para a página apropriada
-header("Location: maintenance_menu.php");
-exit;
-?>
+require_once(__DIR__.'/../protect/protect.php');
+require(__DIR__.'/../config/config.php');
+require_once(__DIR__.'/smartphone_rules.php');
+mysqli_report(MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);
+$redirect='maintenance_menu.php';$tx=false;$locked=null;$file=null;$committed=false;
+try{
+    if($_SERVER['REQUEST_METHOD']!=='POST')throw new DomainException('Use o formulário de manutenção.');
+    catalogCheckCsrf();
+    if(!phonePrepare($mysqli,true))throw new DomainException('Execute a migração de smartphones antes de registrar.');
+    phoneWritable($mysqli);
+    $action=$_POST['action']??'';
+    if(in_array($action,['open','direct'],true)){
+        $redirect='maintenance_entry.php'.($action==='direct'?'?concluido=1':'');
+        $imei=phoneImei($_POST['imei']??'');$token=$_POST['token']??'';
+        if(!is_string($token)||!preg_match('/^[a-f0-9]{64}$/D',$token))throw new DomainException('Atualize a página antes de registrar.');
+        $empresa=phoneId($_POST['id_empresa']??'');phoneReference($mysqli,'empresas',$empresa);
+        $resp=phoneText($_POST['responsavel']??'',255,'o responsável',true);
+        $ticket=phoneText($_POST['ticket']??'',50,'Chamado');
+        $desc=phoneText($_POST['descricao']??'',255,'a descrição do serviço',true);
+        $assist=phoneText($_POST['assistencia']??'',255,'Assistência');
+        $obs=phoneText($_POST['observacao']??'',4000,'Observação');
+        $direct=$action==='direct';
+        $abertura=phoneDate($_POST[$direct?'data_servico':'data_abertura']??'','a data de abertura',true);
+        if($abertura>date('Y-m-d'))throw new DomainException('Data de abertura futura.');
+        $previsao=$direct?null:phoneDate($_POST['previsao']??'','Previsão');
+        if($previsao&&$previsao<$abertura)throw new DomainException('Previsão anterior à abertura.');
+        phoneLock($mysqli,$imei);$locked=$imei;
+        [$uid,$user]=phoneActor();
+        $existing=catalogQuery($mysqli,'SELECT id,id_usuario,imei FROM smartphone_ordens WHERE token=?','s',[$token])[0]??null;
+        if($existing){
+            if((int)$existing['id_usuario']!==$uid||$existing['imei']!==$imei)throw new DomainException('Token já utilizado.');
+            $redirect='maintenance_details.php?id='.(int)$existing['id'];$_SESSION['success']='Este registro já foi salvo.';
+        }else{
+            $mysqli->begin_transaction();$tx=true;
+            if(catalogQuery($mysqli,'SELECT id FROM smartphone_ordens WHERE imei_aberto=? FOR UPDATE','s',[$imei]))throw new DomainException('Este IMEI já tem uma ordem aberta. Continue o acompanhamento da ordem existente.');
+            phoneEnsureDevice($mysqli,$imei);
+            $ledger=null;$ledgerData=null;$status=$direct?'FINALIZADA':'ABERTA';
+            if($direct){
+                $file=phoneUpload($_FILES);
+                $ledgerData=phoneLedgerData($_POST,$imei,$desc,$resp,$file['ref']??null);
+                $ledger=phoneLedgerInsert($mysqli,$ledgerData);
+            }
+            $id=catalogExec($mysqli,'INSERT INTO smartphone_ordens (token,imei,imei_aberto,id_empresa,responsavel,ticket,descricao,assistencia,observacao,data_abertura,previsao,status,data_finalizacao,id_manutencao,id_usuario,usuario_nome) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                'sssisssssssssiis',[$token,$imei,$direct?null:$imei,$empresa,$resp,$ticket,$desc,$assist,$obs,$abertura,$previsao,$status,$direct?date('Y-m-d'):null,$ledger,$uid,$user]);
+            $new=phoneOrder($mysqli,$id);
+            phoneAudit($mysqli,$imei,$id,$ledger,$direct?'REGISTRO_DIRETO':'ABERTURA',null,['ordem'=>$new,'servico'=>$ledgerData],$obs);
+            $mysqli->commit();$tx=false;$committed=true;
+            $_SESSION['success']=$direct?'Serviço realizado registrado sem duplicar custos.':'Ordem de manutenção aberta.';
+            $redirect='maintenance_details.php?id='.$id;
+        }
+    }elseif($action==='update_order'){
+        $id=ticQuantidade($_POST['id']??'',1);$redirect='maintenance_details.php?id='.$id;
+        $mysqli->begin_transaction();$tx=true;
+        $old=phoneOrder($mysqli,$id,true);
+        if(!$old)throw new DomainException('Ordem não encontrada.');
+        if($old['status']==='FINALIZADA'&&($_POST['status']??'')==='FINALIZADA'&&$old['id_manutencao'])throw new DomainException('Ordem já finalizada. O serviço não foi lançado novamente.');
+        if((int)$old['versao']!==ticQuantidade($_POST['versao']??'',1))throw new DomainException('A ordem foi alterada. Reabra a página antes de salvar.');
+        $to=phoneText($_POST['status']??'',32,'Status',true);
+        if(!isset(PHONE_STATES[$to]))throw new DomainException('Status inválido.');
+        $empresa=phoneId($_POST['id_empresa']??'');phoneReference($mysqli,'empresas',$empresa);
+        $resp=phoneText($_POST['responsavel']??'',255,'o responsável',true);
+        $ticket=phoneText($_POST['ticket']??'',50,'Chamado');
+        $desc=phoneText($_POST['descricao']??'',255,'a descrição do serviço',true);
+        $assist=phoneText($_POST['assistencia']??'',255,'Assistência');
+        $obs=phoneText($_POST['observacao']??'',4000,'Observação');
+        $why=phoneText($_POST['justificativa']??'',4000,'Justificativa',true);
+        $budget=phoneMoney($_POST['valor_orcamento']??'');
+        $previsao=phoneDate($_POST['previsao']??'','Previsão');
+        if($previsao&&$previsao<$old['data_abertura'])throw new DomainException('Previsão anterior à abertura.');
+        phoneValidateTransition($old['status'],$to,$budget,$assist,$why);
+        if(!in_array($to,['ABERTA','CANCELADA'],true)&&$assist==='')throw new DomainException('Informe a assistência.');
+        if($to==='APROVADA'&&$budget===null)throw new DomainException('Informe o orçamento.');
+        $envio=$old['data_envio'];$recebimento=$old['data_recebimento'];$fim=$old['data_finalizacao'];$ledger=$old['id_manutencao'];$ledgerData=null;
+        if($to==='ENVIADA'&&$old['status']!=='ENVIADA')$envio=date('Y-m-d');
+        if($to==='RECEBIDA'&&$old['status']!=='RECEBIDA')$recebimento=date('Y-m-d');
+        if($to==='FINALIZADA'){
+            if(($_POST['confirm_finance']??'')!=='1')throw new DomainException('Confirme a conferência financeira antes de finalizar.');
+            if($ledger!==null)throw new DomainException('Esta ordem já tem um serviço financeiro vinculado.');
+            $file=phoneUpload($_FILES);
+            $ledgerData=phoneLedgerData($_POST,$old['imei'],$desc,$resp,$file['ref']??null,$old['data_abertura']);
+            $ledger=phoneLedgerInsert($mysqli,$ledgerData);$fim=date('Y-m-d');
+        }
+        if($to==='CANCELADA')$fim=date('Y-m-d');
+        $active=phoneIsOpen($to)?$old['imei']:null;
+        catalogExec($mysqli,'UPDATE smartphone_ordens SET imei_aberto=?,id_empresa=?,responsavel=?,ticket=?,descricao=?,assistencia=?,observacao=?,previsao=?,status=?,valor_orcamento=?,data_envio=?,data_recebimento=?,data_finalizacao=?,id_manutencao=?,versao=versao+1,atualizado_em=NOW() WHERE id=?',
+            'si'.str_repeat('s',11).'ii',[$active,$empresa,$resp,$ticket,$desc,$assist,$obs,$previsao,$to,$budget,$envio,$recebimento,$fim,$ledger,$id]);
+        $new=phoneOrder($mysqli,$id);
+        phoneAudit($mysqli,$old['imei'],$id,$ledger===null?null:(int)$ledger,$to===$old['status']?'ATUALIZACAO':'STATUS_'.$to,$old,['ordem'=>$new,'servico'=>$ledgerData],$why);
+        $mysqli->commit();$tx=false;$committed=true;
+        $_SESSION['success']=$to==='FINALIZADA'?'Manutenção finalizada e serviço financeiro registrado uma única vez.':'Acompanhamento atualizado.';
+    }elseif($action==='save_device'){
+        $imei=phoneImei($_POST['imei']??'');$redirect='smartphone_device.php?imei='.rawurlencode($imei);
+        $empresa=phoneId($_POST['id_empresa']??'');$setor=phoneId($_POST['id_setor']??'');
+        phoneReference($mysqli,'empresas',$empresa);phoneReference($mysqli,'setores',$setor);
+        $modelo=phoneText($_POST['modelo']??'',255,'Modelo');$resp=phoneText($_POST['responsavel']??'',255,'Responsável');
+        $status=$_POST['situacao_uso']??'';
+        if(!is_string($status)||!isset(PHONE_USAGE[$status]))throw new DomainException('Situação inválida.');
+        if($status==='EM_USO'&&(!$empresa||$resp===''))throw new DomainException('Identifique a empresa e o colaborador para confirmar o uso.');
+        $garantia=phoneDate($_POST['garantia_ate']??'','Garantia');
+        $obs=phoneText($_POST['observacao']??'',4000,'Observação');$why=phoneText($_POST['justificativa']??'',4000,'Justificativa',true);
+        $version=ticQuantidade($_POST['versao']??'',0);
+        phoneLock($mysqli,$imei);$locked=$imei;
+        $mysqli->begin_transaction();$tx=true;
+        $old=phoneDevice($mysqli,$imei,true);
+        if(($old?(int)$old['versao']:0)!==$version)throw new DomainException('Cadastro alterado. Atualize a página.');
+        if($status!=='NAO_CONFIRMADO')foreach(phoneStockRows($mysqli) as $s)
+            if(phoneMaybeImei($s['numero_serie'])===$imei&&$s['situacao']==='ESTOQUE')throw new DomainException('O IMEI está registrado em estoque. Movimente-o no módulo de estoque antes de informar utilização ou inativação.');
+        if(!$old)phoneEnsureDevice($mysqli,$imei);
+        catalogExec($mysqli,'UPDATE smartphone_cadastro SET modelo=?,id_empresa=?,id_setor=?,responsavel=?,situacao_uso=?,garantia_ate=?,observacao=?,versao=versao+1,atualizado_em=NOW() WHERE imei=?','siisssss',[$modelo,$empresa,$setor,$resp,$status,$garantia,$obs,$imei]);
+        $new=phoneDevice($mysqli,$imei);phoneAudit($mysqli,$imei,null,null,'CADASTRO_APARELHO',$old,$new,$why);
+        $mysqli->commit();$tx=false;$committed=true;$_SESSION['success']='Cadastro complementar atualizado.';
+    }elseif($action==='edit_ledger'){
+        if(!catalogAdmin())throw new DomainException('Correções de serviços realizados são restritas a administradores.');
+        $id=ticQuantidade($_POST['id']??'',1);$redirect='maintenance_entry.php?id='.$id;
+        $mysqli->begin_transaction();$tx=true;
+        $old=phoneLedgerSelect($mysqli,true,$id)[0]??null;
+        if(!$old)throw new DomainException('Serviço não encontrado.');
+        $snapshot=$_POST['snapshot']??'';
+        if(!is_string($snapshot)||!hash_equals(hash('sha256',phoneJson($old)),$snapshot))throw new DomainException('Serviço alterado. Atualize a página.');
+        $ordem=catalogQuery($mysqli,'SELECT id,imei,data_abertura FROM smartphone_ordens WHERE id_manutencao=?','i',[$id])[0]??null;
+        $raw=phoneText($_POST['imei']??'',50,'IMEI',true);
+        $imei=$raw===(string)$old['imei']?$raw:phoneImei($raw);
+        if($ordem&&$imei!==$ordem['imei'])throw new DomainException('O IMEI da ordem finalizada não pode ser trocado.');
+        $resp=phoneText($_POST['responsavel']??'',255,'o responsável',true);$desc=phoneText($_POST['descricao']??'',255,'a descrição',true);
+        $why=phoneText($_POST['justificativa']??'',4000,'Justificativa',true);
+        $file=phoneUpload($_FILES);
+        $data=phoneLedgerData($_POST,$imei,$desc,$resp,$file['ref']??$old['nota_fiscal'],$ordem['data_abertura']??null);
+        phoneLedgerUpdate($mysqli,$id,$data,$old);
+        $new=phoneLedgerSelect($mysqli,false,$id)[0];
+        phoneAudit($mysqli,$imei,$ordem?(int)$ordem['id']:null,$id,'CORRECAO_SERVICO',$old,['servico'=>$new,'dados_informados'=>$data],$why);
+        $mysqli->commit();$tx=false;$committed=true;$_SESSION['success']='Serviço corrigido com registro no histórico.';$redirect=$ordem?'maintenance_details.php?id='.(int)$ordem['id']:'maintenance_menu.php?view=servicos';
+    }else throw new DomainException('Formulário desatualizado. Reabra a tela antes de registrar.');
+}catch(Throwable $e){
+    if($tx)$mysqli->rollback();
+    if($file&&!$committed)@unlink($file['path']);
+    if(!($e instanceof DomainException))error_log('Smartphones TIC: '.$e->getMessage());
+    $_SESSION['error']=$e instanceof DomainException?$e->getMessage():'Não foi possível salvar. Nenhuma alteração foi confirmada.';
+}finally{if($locked!==null)phoneUnlock($mysqli,$locked);}
+header('Location: '.$redirect);exit;

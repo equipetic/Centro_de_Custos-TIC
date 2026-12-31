@@ -1,151 +1,44 @@
 <?php
-require_once(__DIR__ . '/../protect/protect.php');
-include(__DIR__ . '/../config/config.php');
-
-$nome = $_SESSION['usuario_nome'] ?? 'Usuário';
-$partes = explode(' ', trim($nome));
-$iniciais = strtoupper(substr($partes[0], 0, 1) . (isset($partes[1]) ? substr($partes[1], 0, 1) : ''));
-$primeiro_nome = $partes[0];
-
-$query_tipo_custo = $mysqli->query("
-    SELECT COLUMN_TYPE
-    FROM INFORMATION_SCHEMA.COLUMNS
-    WHERE TABLE_NAME = 'manutencao_celular'
-    AND COLUMN_NAME = 'tipo_custo'
-");
-
-if (!$query_tipo_custo) {
-    die("Erro ao consultar tipos de custo: " . $mysqli->error);
+require_once(__DIR__.'/../protect/protect.php');
+require(__DIR__.'/../config/config.php');
+require_once(__DIR__.'/smartphone_rules.php');
+require_once(__DIR__.'/smartphone_shell.php');
+mysqli_report(MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);
+$ready=phonePrepare($mysqli,true);
+$edit=filter_input(INPUT_GET,'id',FILTER_VALIDATE_INT,['options'=>['min_range'=>1]])?:0;
+$direct=!$edit&&($_GET['concluido']??'')==='1';
+if($edit&&!catalogAdmin()){http_response_code(403);exit('Acesso restrito a administradores.');}
+$ledger=null;$linked=null;$prefill=null;$imei='';
+if($ready&&$edit){
+    $ledger=phoneLedgerSelect($mysqli,false,$edit)[0]??null;
+    if(!$ledger){http_response_code(404);exit('Serviço não encontrado.');}
+    $linked=catalogQuery($mysqli,'SELECT id,imei FROM smartphone_ordens WHERE id_manutencao=?','i',[$edit])[0]??null;
+    $imei=(string)$ledger['imei'];
+}elseif($ready&&isset($_GET['imei'])){
+    $imei=phoneMaybeImei($_GET['imei'])??'';
+    if($imei!=='')$prefill=phoneDevice($mysqli,$imei);
 }
-
-$row = $query_tipo_custo->fetch_assoc();
-$enum_values = str_replace(["enum(", ")", "'"], "", $row['COLUMN_TYPE']);
-$tipos = explode(",", $enum_values);
-
-$uploadDir = __DIR__ . '/uploads';
-if (!file_exists($uploadDir)) {
-    if (!mkdir($uploadDir, 0777, true)) {
-        die("Falha ao criar diretório de uploads");
-    }
-} elseif (!is_writable($uploadDir)) {
-    die("Diretório de uploads não tem permissão de escrita");
-}
+$title=$edit?'Corrigir serviço realizado':($direct?'Registrar serviço realizado':'Abrir manutenção');
+phonePageStart($title,'','fa-screwdriver-wrench');
 ?>
-<!DOCTYPE html>
-<html lang="pt-br">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Entrada de Manutenção</title>
-    <link rel="stylesheet" href="/centro_de_custos/assets/sistema.css">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
-</head>
-<body>
-    <?php include(__DIR__ . '/../sidebar.php'); ?>
-
-    <div class="main">
-        <header class="topbar">
-            <nav class="topbar-breadcrumb">
-                <a href="/centro_de_custos/dashboard/painel.php">Início</a>
-                <span>/</span>
-                <span>Manutenção</span>
-                <span>/</span>
-                <span class="current">Entrada</span>
-            </nav>
-            <div class="topbar-right">
-                <span class="topbar-username"><?= htmlspecialchars($primeiro_nome, ENT_QUOTES, 'UTF-8') ?></span>
-                <div class="topbar-avatar"><?= htmlspecialchars($iniciais, ENT_QUOTES, 'UTF-8') ?></div>
-            </div>
-        </header>
-
-        <div class="content">
-            <div class="page-header">
-                <div>
-                    <span class="page-eyebrow">Manutenção</span>
-                    <h1 class="page-title"><strong>Entrada de</strong> Manutenção</h1>
-                </div>
-            </div>
-
-            <?php if (isset($_SESSION['success'])): ?>
-                <div class="alert alert-success">
-                    <i class="fas fa-check-circle"></i>
-                    <?= htmlspecialchars($_SESSION['success']) ?>
-                </div>
-                <?php unset($_SESSION['success']); ?>
-            <?php endif; ?>
-
-            <?php if (isset($_SESSION['error'])): ?>
-                <div class="alert alert-danger">
-                    <i class="fas fa-exclamation-circle"></i>
-                    <?= htmlspecialchars($_SESSION['error']) ?>
-                </div>
-                <?php unset($_SESSION['error']); ?>
-            <?php endif; ?>
-
-            <div class="card" style="max-width:760px;margin:0 auto;">
-                <div class="card-body">
-                    <form method="POST" action="maintenance_entry_form.php" enctype="multipart/form-data">
-                        <div class="form-group">
-                            <label class="form-label">Descrição do Serviço <span class="form-required">*</span></label>
-                            <input type="text" class="form-control" name="descricao_servico" required>
-                        </div>
-
-                        <div class="form-group">
-                            <label class="form-label">IMEI do Aparelho <span class="form-required">*</span></label>
-                            <input type="text" class="form-control" name="imei" required>
-                        </div>
-
-                        <div class="form-group">
-                            <label class="form-label">Responsável <span class="form-required">*</span></label>
-                            <input type="text" class="form-control" name="responsavel" required>
-                        </div>
-
-                        <div class="form-row">
-                            <div class="form-group">
-                                <label class="form-label">Data do Serviço <span class="form-required">*</span></label>
-                                <input type="date" class="form-control" name="data_servico" value="<?= date('Y-m-d') ?>" required>
-                            </div>
-                            <div class="form-group">
-                                <label class="form-label">Valor <span class="form-required">*</span></label>
-                                <input type="text" class="form-control" name="valor" id="valor" placeholder="0.00" required>
-                            </div>
-                        </div>
-
-                        <div class="form-group">
-                            <label class="form-label">Tipo de Custo <span class="form-required">*</span></label>
-                            <select class="form-control" name="tipo_custo" required>
-                                <option value="">Selecione o Tipo de Custo</option>
-                                <?php foreach ($tipos as $tipo): ?>
-                                    <option value="<?= htmlspecialchars(trim($tipo)) ?>"><?= htmlspecialchars(trim($tipo)) ?></option>
-                                <?php endforeach; ?>
-                            </select>
-                        </div>
-
-                        <div class="form-group">
-                            <label class="form-label">Nota Fiscal <span class="form-required">*</span></label>
-                            <input type="file" class="form-control" name="nota_fiscal" accept=".pdf,.jpg,.png" required>
-                        </div>
-
-                        <div class="form-footer">
-                            <div class="form-footer-left">
-                                <a href="/centro_de_custos/dashboard/painel.php" class="btn btn-secondary">Voltar</a>
-                            </div>
-                            <button type="submit" class="btn btn-primary">
-                                <i class="fas fa-save"></i> Registrar Manutenção
-                            </button>
-                        </div>
-                    </form>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <script>
-    document.addEventListener('DOMContentLoaded', function () {
-        document.getElementById('valor').addEventListener('input', function () {
-            this.value = this.value.replace(',', '.');
-        });
-    });
-    </script>
-</body>
-</html>
+<header class="page-header"><?php catalogHeading($title,$edit?'Registre a correção e preserve o histórico original.':($direct?'Para serviços já concluídos, sem refazer as etapas de acompanhamento.':'Registre o aparelho e acompanhe o reparo até a finalização.'),'fa-screwdriver-wrench'); ?><div class="cat-actions"><a class="btn btn-secondary" href="maintenance_menu.php"><i class="fas fa-arrow-left"></i> Manutenções</a></div></header>
+<?php phoneFlash();if(!$ready):phoneMigrationNotice();catalogFoot();exit;endif ?>
+<form action="maintenance_entry_form.php" method="post" enctype="multipart/form-data" class="sm-form">
+<input type="hidden" name="csrf_token" value="<?= h(catalogCsrf()) ?>">
+<input type="hidden" name="action" value="<?= $edit?'edit_ledger':($direct?'direct':'open') ?>">
+<?php if($edit): ?><input type="hidden" name="id" value="<?= $edit ?>"><input type="hidden" name="snapshot" value="<?= h(hash('sha256',phoneJson($ledger))) ?>"><?php else: ?><input type="hidden" name="token" value="<?= h(bin2hex(random_bytes(32))) ?>"><?php endif ?>
+<section class="card cat-section"><div class="sm-section-head"><h2>Identificação do serviço</h2><?php if(!$edit): ?><a class="cat-link" href="maintenance_entry.php<?= $direct?($imei?'?imei='.rawurlencode($imei):''):'?concluido=1'.($imei?'&imei='.rawurlencode($imei):'') ?>"><?= $direct?'Abrir ordem em vez de registrar custo':'Serviço já realizado?' ?></a><?php endif ?></div>
+<div class="sm-grid">
+<?php phoneInput('IMEI','imei',$imei,'text',true,$edit?50:25,$linked?'readonly':'inputmode="numeric" placeholder="15 dígitos"');phoneInput('Responsável pelo aparelho','responsavel',$ledger['responsavel']??$prefill['responsavel']??'','text',true);phoneInput('Descrição do serviço','descricao',$ledger['descricao_servico']??'','text',true); ?>
+<?php if(!$edit): ?>
+<?php phoneSelect('Empresa','id_empresa',phoneOptions($mysqli,'empresas'),$prefill['id_empresa']??null);phoneInput('Chamado Movidesk','ticket','','text',false,50);phoneInput('Assistência técnica','assistencia','','text',false,255,'list="assistencias" placeholder="Nome da assistência"'); ?>
+<?php if(!$direct):phoneInput('Data de abertura','data_abertura',date('Y-m-d'),'date',true,10);phoneInput('Previsão de retorno','previsao','','date',false,10);endif ?>
+<?php phoneTextarea('Observações da ordem','observacao'); ?>
+<?php endif ?>
+</div>
+<?php if(!$edit):phoneAssistDatalist($mysqli);endif ?>
+</section>
+<?php if($direct||$edit): ?><section class="card cat-section"><h2>Serviço e custo efetivo</h2><?php phoneFinanceFields($mysqli,$ledger);if($edit)phoneTextarea('Motivo da correção','justificativa','',true); ?></section><?php else: ?><div class="alert alert-info">A abertura, o orçamento e o reparo não alteram os custos nem o estoque. O lançamento financeiro ocorre somente após o recebimento e a finalização.</div><?php endif ?>
+<div class="cat-actions sm-actions"><a class="btn btn-secondary" href="maintenance_menu.php">Cancelar</a><button class="btn btn-primary" type="submit"><i class="fas fa-check"></i> <?= $edit?'Salvar correção':($direct?'Registrar serviço':'Abrir ordem') ?></button></div>
+</form>
+<?php catalogFoot(); ?>
